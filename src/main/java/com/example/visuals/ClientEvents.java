@@ -1,5 +1,8 @@
 package com.example.visuals;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.pipeline.TextureTarget;
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
@@ -15,23 +18,23 @@ import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.FogType;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.*;
 import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay;
 import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.event.entity.player.AttackEntityEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.loading.FMLPaths;
 import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL30;
 import org.lwjgl.glfw.GLFW;
 
 import java.io.IOException;
@@ -39,7 +42,13 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Properties;
+import java.util.Random;
 import java.util.function.Supplier;
 
 @Mod.EventBusSubscriber(modid = Visuals.ID, value = Dist.CLIENT)
@@ -51,12 +60,9 @@ public class ClientEvents {
 
     static final String[] COLOR_NAMES = {"Голубой", "Розовый", "Зелёный", "Жёлтый", "Фиолетовый"};
     static final int[] COLORS = {0xFF55FFFF, 0xFFFF66CC, 0xFF55FF77, 0xFFFFDD44, 0xFFAA66FF};
-    static final String[] TRAIL_NAMES = {"Выкл", "Свет", "Сердечки", "Пламя", "Ноты"};
-    static final SimpleParticleType[] TRAILS = {null, ParticleTypes.END_ROD, ParticleTypes.HEART,
-            ParticleTypes.FLAME, ParticleTypes.NOTE};
-    static final String[] HIT_NAMES = {"Выкл", "Магия", "Криты", "Сердечки", "Пламя"};
-    static final SimpleParticleType[] HITS = {null, ParticleTypes.ENCHANTED_HIT, ParticleTypes.CRIT,
-            ParticleTypes.HEART, ParticleTypes.FLAME};
+    static final String[] TRAIL_NAMES = {"Выкл", "Неон-лента", "Спираль", "Кольца", "Звёзды", "Радуга"};
+    static final String[] OWNER_NAMES = {"Все", "Только я", "Только другие"};
+    static final String[] HIT_NAMES = {"Выкл", "Взрыв искр", "Ударная волна", "Молния", "Разрез", "Звездопад"};
     static final String[] SKY_NAMES = {"Обычное", "Закат", "Космос", "Розовое", "Аврора", "Кровавое"};
     // верх неба, горизонт
     static final int[][] SKIES = {null, {0x2B2F77, 0xFF8844}, {0x02020A, 0x1A1040},
@@ -68,7 +74,7 @@ public class ClientEvents {
     // настройки
     static boolean enabled = true;
     static int color = 0, trail = 1, hit = 1, sky = 0, time = 0;
-    static int hud = 1, crosshair = 1, target = 1, blur = 1;
+    static int hud = 1, crosshair = 1, target = 1, blur = 1, owner = 0;
     static final Path FILE = FMLPaths.CONFIGDIR.get().resolve("visuals.properties");
 
     static {
@@ -88,14 +94,15 @@ public class ClientEvents {
             return;
         }
         color = read(p, "color", color, COLORS.length);
-        trail = read(p, "trail", trail, TRAILS.length);
-        hit = read(p, "hit", hit, HITS.length);
+        trail = read(p, "trail", trail, TRAIL_NAMES.length);
+        hit = read(p, "hit", hit, HIT_NAMES.length);
         sky = read(p, "sky", sky, SKIES.length);
         time = read(p, "time", time, TIMES.length);
         hud = read(p, "hud", hud, 2);
         crosshair = read(p, "crosshair", crosshair, 2);
         target = read(p, "target", target, 2);
         blur = read(p, "blur", blur, 2);
+        owner = read(p, "owner", owner, OWNER_NAMES.length);
     }
 
     static int read(Properties p, String key, int def, int size) {
@@ -118,6 +125,7 @@ public class ClientEvents {
         p.setProperty("crosshair", "" + crosshair);
         p.setProperty("target", "" + target);
         p.setProperty("blur", "" + blur);
+        p.setProperty("owner", "" + owner);
         try (OutputStream out = Files.newOutputStream(FILE)) {
             p.store(out, "Visuals");
         } catch (IOException ignored) {
@@ -181,44 +189,37 @@ public class ClientEvents {
 
         @Override
         protected void init() {
-            int left = width / 2 - 155, right = width / 2 + 5, y = height / 2 - 60;
+            int left = width / 2 - 155, right = width / 2 + 5, y = height / 2 - 70;
             add(left, y, () -> "Цвет: " + COLOR_NAMES[color], () -> color = (color + 1) % COLORS.length);
             add(right, y, () -> "Небо: " + SKY_NAMES[sky], () -> sky = (sky + 1) % SKIES.length);
-            add(left, y + 24, () -> "След: " + TRAIL_NAMES[trail], () -> trail = (trail + 1) % TRAILS.length);
-            add(right, y + 24, () -> "Время: " + TIME_NAMES[time], () -> time = (time + 1) % TIMES.length);
-            add(left, y + 48, () -> "Удар: " + HIT_NAMES[hit], () -> hit = (hit + 1) % HITS.length);
-            add(right, y + 48, () -> "Подсветка цели: " + ON_OFF[target], () -> target = 1 - target);
+            add(left, y + 24, () -> "След: " + TRAIL_NAMES[trail], () -> trail = (trail + 1) % TRAIL_NAMES.length);
+            add(right, y + 24, () -> "След у: " + OWNER_NAMES[owner], () -> owner = (owner + 1) % OWNER_NAMES.length);
+            add(left, y + 48, () -> "Удар: " + HIT_NAMES[hit], () -> hit = (hit + 1) % HIT_NAMES.length);
+            add(right, y + 48, () -> "Время: " + TIME_NAMES[time], () -> time = (time + 1) % TIMES.length);
             add(left, y + 72, () -> "HUD: " + ON_OFF[hud], () -> hud = 1 - hud);
             add(right, y + 72, () -> "Прицел: " + ON_OFF[crosshair], () -> crosshair = 1 - crosshair);
-            add(left, y + 96, () -> "Блюр: " + ON_OFF[blur], () -> {
-                blur = 1 - blur;
-                applyBlur();
-            });
-            add(right, y + 96, () -> "Закрыть", this::onClose);
-            applyBlur();
+            add(left, y + 96, () -> "Блюр: " + ON_OFF[blur], () -> blur = 1 - blur);
+            add(right, y + 96, () -> "Подсветка цели: " + ON_OFF[target], () -> target = 1 - target);
+            add(width / 2 - 75, y + 120, () -> "Закрыть", this::onClose);
         }
 
         private void add(int x, int y, Supplier<String> label, Runnable action) {
             addRenderableWidget(new FancyButton(x, y, 150, label, action));
         }
 
-        private void applyBlur() {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc.level == null) return;
-            if (blur == 1) mc.gameRenderer.loadEffect(new ResourceLocation("shaders/post/blur.json"));
-            else mc.gameRenderer.shutdownEffect();
-        }
-
         @Override
         public void removed() {
-            Minecraft.getInstance().gameRenderer.shutdownEffect();
             save();
         }
 
         @Override
         public void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
+            if (blur == 1 && Minecraft.getInstance().level != null) {
+                g.flush();
+                blurScreen();
+            }
             g.fill(0, 0, width, height, 0x50000000);
-            g.drawCenteredString(font, "VISUALS 2.0", width / 2, height / 2 - 80, accent());
+            g.drawCenteredString(font, "VISUALS 3.0", width / 2, height / 2 - 90, accent());
             super.render(g, mouseX, mouseY, partial);
         }
 
@@ -228,7 +229,64 @@ public class ClientEvents {
         }
     }
 
-    // ---------- эффекты ----------
+    // ---------- блюр: уменьшаем кадр и растягиваем обратно ----------
+    static final RenderTarget[] SMALL = new RenderTarget[3];
+
+    static void blurScreen() {
+        RenderTarget main = Minecraft.getInstance().getMainRenderTarget();
+        for (int i = 0; i < SMALL.length; i++) {
+            int w = Math.max(1, main.width >> (i + 1)), h = Math.max(1, main.height >> (i + 1));
+            if (SMALL[i] == null) SMALL[i] = new TextureTarget(w, h, false, Minecraft.ON_OSX);
+            else if (SMALL[i].width != w || SMALL[i].height != h) SMALL[i].resize(w, h, Minecraft.ON_OSX);
+        }
+        copy(main, SMALL[0]);
+        copy(SMALL[0], SMALL[1]);
+        for (int i = 0; i < 3; i++) {
+            copy(SMALL[1], SMALL[2]);
+            copy(SMALL[2], SMALL[1]);
+        }
+        copy(SMALL[1], SMALL[0]);
+        copy(SMALL[0], main);
+        main.bindWrite(true);
+    }
+
+    static void copy(RenderTarget from, RenderTarget to) {
+        GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, from.frameBufferId);
+        GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, to.frameBufferId);
+        GlStateManager._glBlitFrameBuffer(0, 0, from.width, from.height, 0, 0, to.width, to.height,
+                GL30.GL_COLOR_BUFFER_BIT, GL30.GL_LINEAR);
+    }
+
+    // ---------- след и удар ----------
+    static class Point {
+        final Vec3 pos;
+        final int born;
+
+        Point(Vec3 pos, int born) {
+            this.pos = pos;
+            this.born = born;
+        }
+    }
+
+    static class Hit {
+        final Vec3 pos;
+        final int born, type;
+        final long seed;
+
+        Hit(Vec3 pos, int born, int type) {
+            this.pos = pos;
+            this.born = born;
+            this.type = type;
+            this.seed = new Random().nextLong();
+        }
+    }
+
+    static final Map<Integer, ArrayDeque<Point>> PATHS = new HashMap<>();
+    static final List<Hit> EFFECTS = new ArrayList<>();
+    static final int TRAIL_LIFE = 20, HIT_LIFE = 12;
+    static int ticks;
+    static Level lastLevel;
+
     @SubscribeEvent
     public static void tick(TickEvent.ClientTickEvent e) {
         if (e.phase != TickEvent.Phase.END) return;
@@ -238,25 +296,173 @@ public class ClientEvents {
             if (mc.screen == null) mc.setScreen(new MenuScreen());
         }
 
+        if (mc.level != lastLevel) {
+            lastLevel = mc.level;
+            PATHS.clear();
+            EFFECTS.clear();
+        }
         LocalPlayer p = mc.player;
-        if (!enabled || p == null || mc.level == null || mc.isPaused()) return;
+        if (p == null || mc.level == null || mc.isPaused()) return;
+        ticks++;
+        EFFECTS.removeIf(h -> ticks - h.born > HIT_LIFE);
+        for (ArrayDeque<Point> path : PATHS.values()) {
+            while (!path.isEmpty() && ticks - path.peekFirst().born > TRAIL_LIFE) path.pollFirst();
+        }
+        PATHS.values().removeIf(ArrayDeque::isEmpty);
+        if (!enabled) return;
 
         // время меняется только визуально, у тебя на экране
         if (time != 0) mc.level.setDayTime(TIMES[time]);
 
-        if (trail != 0 && p.isSprinting() && p.tickCount % (trail == 1 || trail == 3 ? 1 : 4) == 0) {
-            mc.level.addParticle(TRAILS[trail], p.getX(), p.getY() + 0.2, p.getZ(), 0, 0.01, 0);
+        if (trail == 0) return;
+        for (Entity en : mc.level.entitiesForRendering()) {
+            if (!(en instanceof LivingEntity) || en.isInvisible() || en.distanceToSqr(p) > 32 * 32) continue;
+            if (owner == 1 && en != p || owner == 2 && en == p) continue;
+            double dx = en.getX() - en.xo, dy = en.getY() - en.yo, dz = en.getZ() - en.zo;
+            if (dx * dx + dy * dy + dz * dz < 0.002) continue;
+            double height = en == p ? 0.35 : en.getBbHeight() * 0.5;
+            PATHS.computeIfAbsent(en.getId(), id -> new ArrayDeque<>())
+                    .addLast(new Point(en.position().add(0, height, 0), ticks));
         }
     }
 
     @SubscribeEvent
-    public static void attack(AttackEntityEvent e) {
+    public static void attack(InputEvent.InteractionKeyMappingTriggered e) {
         Minecraft mc = Minecraft.getInstance();
-        if (!enabled || hit == 0 || !e.getEntity().level().isClientSide || e.getEntity() != mc.player) return;
-        Entity t = e.getTarget();
-        for (int i = 0; i < 12; i++) {
-            mc.level.addParticle(HITS[hit], t.getRandomX(0.8), t.getRandomY(), t.getRandomZ(0.8), 0, 0.1, 0);
+        if (!enabled || hit == 0 || !e.isAttack() || !(mc.hitResult instanceof EntityHitResult res)) return;
+        Entity t = res.getEntity();
+        EFFECTS.add(new Hit(t.position().add(0, t.getBbHeight() * 0.6, 0), ticks, hit));
+    }
+
+    // полоса от a до b, всегда повёрнута к камере
+    static void beam(BufferBuilder b, Matrix4f m, Vec3 cam, Vec3 from, Vec3 to, double width, int rgb, float alpha) {
+        Vec3 a = from.subtract(cam), c = to.subtract(cam);
+        Vec3 side = c.subtract(a).cross(a);
+        if (side.lengthSqr() < 1.0E-8) return;
+        side = side.normalize().scale(width / 2);
+        point(b, m, a.add(side), rgb, alpha);
+        point(b, m, c.add(side), rgb, alpha);
+        point(b, m, c.subtract(side), rgb, alpha);
+        point(b, m, a.subtract(side), rgb, alpha);
+    }
+
+    // свечение: широкая прозрачная полоса и яркая сердцевина
+    static void glowBeam(BufferBuilder b, Matrix4f m, Vec3 cam, Vec3 from, Vec3 to, double width, int rgb, float alpha) {
+        beam(b, m, cam, from, to, width * 3, rgb, alpha * 0.25f);
+        beam(b, m, cam, from, to, width, rgb, alpha);
+    }
+
+    static void ring(BufferBuilder b, Matrix4f m, Vec3 cam, Vec3 center, double radius, double width, int rgb, float alpha) {
+        Vec3 prev = center.add(radius, 0, 0);
+        for (int i = 1; i <= 24; i++) {
+            double a = i * Math.PI * 2 / 24;
+            Vec3 next = center.add(Math.cos(a) * radius, 0, Math.sin(a) * radius);
+            glowBeam(b, m, cam, prev, next, width, rgb, alpha);
+            prev = next;
         }
+    }
+
+    static void star(BufferBuilder b, Matrix4f m, Vec3 cam, Vec3 c, double size, int rgb, float alpha) {
+        glowBeam(b, m, cam, c.add(-size, 0, 0), c.add(size, 0, 0), size * 0.25, rgb, alpha);
+        glowBeam(b, m, cam, c.add(0, -size, 0), c.add(0, size, 0), size * 0.25, rgb, alpha);
+        glowBeam(b, m, cam, c.add(0, 0, -size), c.add(0, 0, size), size * 0.25, rgb, alpha);
+    }
+
+    static Vec3 randomDir(Random r) {
+        return new Vec3(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5).normalize();
+    }
+
+    static void drawEffects(Matrix4f m, Vec3 cam, float partial) {
+        int base = accent() & 0xFFFFFF;
+        float now = ticks + partial;
+        startDraw(true);
+        RenderSystem.enableDepthTest();
+        Tesselator tess = Tesselator.getInstance();
+        BufferBuilder b = tess.getBuilder();
+        b.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+
+        for (ArrayDeque<Point> path : PATHS.values()) {
+            Point prev = null;
+            int i = 0;
+            for (Point pt : path) {
+                float fade = Mth.clamp(1 - (now - pt.born) / TRAIL_LIFE, 0, 1);
+                i++;
+                if (prev != null && prev.pos.distanceToSqr(pt.pos) < 9) {
+                    if (trail == 1) {
+                        glowBeam(b, m, cam, prev.pos, pt.pos, 0.18 * fade, base, fade);
+                    } else if (trail == 2) {
+                        for (int k = 0; k < 2; k++) {
+                            double a1 = prev.born * 0.7 + k * Math.PI, a2 = pt.born * 0.7 + k * Math.PI;
+                            glowBeam(b, m, cam,
+                                    prev.pos.add(Math.cos(a1) * 0.4, Math.sin(a1) * 0.3, Math.sin(a1) * 0.4),
+                                    pt.pos.add(Math.cos(a2) * 0.4, Math.sin(a2) * 0.3, Math.sin(a2) * 0.4),
+                                    0.06, k == 0 ? base : 0xFFFFFF, fade);
+                        }
+                    } else if (trail == 3) {
+                        if (pt.born % 4 == 0) ring(b, m, cam, pt.pos, 0.2 + (1 - fade) * 0.6, 0.04, base, fade);
+                    } else if (trail == 4) {
+                        Random r = new Random(pt.born * 31L + i);
+                        for (int k = 0; k < 2; k++) {
+                            Vec3 at = pt.pos.add(randomDir(r).scale(0.45)).add(0, (1 - fade) * 0.4, 0);
+                            star(b, m, cam, at, 0.09 * fade, k == 0 ? base : 0xFFFFFF, fade);
+                        }
+                    } else if (trail == 5) {
+                        for (int k = 0; k < 6; k++) {
+                            int rgb = Mth.hsvToRgb(k / 6f, 0.9f, 1f);
+                            Vec3 up = new Vec3(0, (k - 2.5) * 0.08, 0);
+                            beam(b, m, cam, prev.pos.add(up), pt.pos.add(up), 0.08, rgb, fade * 0.8f);
+                        }
+                    }
+                }
+                prev = pt;
+            }
+        }
+
+        for (Hit h : EFFECTS) {
+            float t = Mth.clamp((now - h.born) / HIT_LIFE, 0, 1);
+            float fade = 1 - t;
+            Random r = new Random(h.seed);
+            if (h.type == 1) {
+                for (int i = 0; i < 28; i++) {
+                    Vec3 d = randomDir(r);
+                    double far = 0.3 + t * 1.6;
+                    glowBeam(b, m, cam, h.pos.add(d.scale(far)), h.pos.add(d.scale(far + 0.4 * fade)),
+                            0.05, i % 3 == 0 ? 0xFFFFFF : base, fade);
+                }
+            } else if (h.type == 2) {
+                ring(b, m, cam, h.pos, 0.2 + t * 1.8, 0.1 * fade, base, fade);
+                ring(b, m, cam, h.pos.add(0, 0.4, 0), 0.1 + t * 1.2, 0.06 * fade, 0xFFFFFF, fade);
+                ring(b, m, cam, h.pos.add(0, -0.4, 0), 0.1 + t * 1.2, 0.06 * fade, base, fade);
+            } else if (h.type == 3) {
+                for (int i = 0; i < 3; i++) {
+                    Vec3 prev = h.pos.add((r.nextDouble() - 0.5), 3, (r.nextDouble() - 0.5));
+                    for (int s = 1; s <= 8; s++) {
+                        double spread = s == 8 ? 0 : 0.7;
+                        Vec3 next = h.pos.add((r.nextDouble() - 0.5) * spread, 3 - s * 0.45, (r.nextDouble() - 0.5) * spread);
+                        glowBeam(b, m, cam, prev, next, 0.07 * fade, i == 0 ? 0xFFFFFF : base, fade);
+                        prev = next;
+                    }
+                }
+            } else if (h.type == 4) {
+                Vec3 look = h.pos.subtract(cam).normalize();
+                Vec3 right = look.cross(new Vec3(0, 1, 0)).normalize();
+                Vec3 up = right.cross(look).normalize();
+                double len = 0.4 + Math.min(1, t * 3) * 0.9;
+                for (int k = -1; k <= 1; k += 2) {
+                    Vec3 d = right.add(up.scale(k)).normalize().scale(len);
+                    glowBeam(b, m, cam, h.pos.subtract(d), h.pos.add(d), 0.16 * fade, base, fade);
+                    beam(b, m, cam, h.pos.subtract(d), h.pos.add(d), 0.05 * fade, 0xFFFFFF, fade);
+                }
+            } else if (h.type == 5) {
+                for (int i = 0; i < 14; i++) {
+                    Vec3 d = randomDir(r).scale(t * 1.5);
+                    Vec3 at = h.pos.add(d.x, Math.abs(d.y) + t * 0.8 - t * t * 1.8, d.z);
+                    star(b, m, cam, at, 0.16 * fade, Mth.hsvToRgb(r.nextFloat(), 0.5f, 1f), fade);
+                }
+            }
+        }
+        tess.end();
+        endDraw();
     }
 
     static boolean customSky() {
@@ -278,12 +484,14 @@ public class ClientEvents {
         Minecraft mc = Minecraft.getInstance();
         if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
             if (customSky() && e.getCamera().getFluidInCamera() == FogType.NONE) {
-                drawSky(e.getPoseStack().last().pose());
+                drawSky(e.getPoseStack().last().pose(), e.getPartialTick());
             }
         } else if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
+            if (!enabled) return;
+            drawEffects(e.getPoseStack().last().pose(), e.getCamera().getPosition(), e.getPartialTick());
             // рамка вокруг того, на кого навёлся
             Entity t = mc.crosshairPickEntity;
-            if (!enabled || target == 0 || t == null) return;
+            if (target == 0 || t == null) return;
             Vec3 cam = e.getCamera().getPosition();
             PoseStack pose = e.getPoseStack();
             MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
@@ -298,44 +506,128 @@ public class ClientEvents {
         }
     }
 
-    // куб с градиентом вокруг камеры
-    static void drawSky(Matrix4f m) {
-        int top = SKIES[sky][0], side = SKIES[sky][1];
-        RenderSystem.disableDepthTest();
+    static void startDraw(boolean additive) {
         RenderSystem.depthMask(false);
         RenderSystem.disableCull();
         RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
+        if (additive) RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
+        else RenderSystem.defaultBlendFunc();
         RenderSystem.setShader(GameRenderer::getPositionColorShader);
-        Tesselator tess = Tesselator.getInstance();
-        BufferBuilder b = tess.getBuilder();
-        b.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
-        float s = 50;
-        float[][] corners = {{-s, -s}, {s, -s}, {s, s}, {-s, s}};
-        for (int i = 0; i < 4; i++) {
-            float[] a = corners[i], c = corners[(i + 1) % 4];
-            // стены: горизонт -> верх
-            vertex(b, m, a[0], 0, a[1], side);
-            vertex(b, m, c[0], 0, c[1], side);
-            vertex(b, m, c[0], s, c[1], top);
-            vertex(b, m, a[0], s, a[1], top);
-            // низ
-            vertex(b, m, a[0], -s, a[1], side);
-            vertex(b, m, c[0], -s, c[1], side);
-            vertex(b, m, c[0], 0, c[1], side);
-            vertex(b, m, a[0], 0, a[1], side);
-        }
-        for (float[] a : corners) vertex(b, m, a[0], s, a[1], top);
-        for (float[] a : corners) vertex(b, m, a[0], -s, a[1], side);
-        tess.end();
+    }
+
+    static void endDraw() {
+        RenderSystem.defaultBlendFunc();
         RenderSystem.disableBlend();
         RenderSystem.enableCull();
         RenderSystem.depthMask(true);
         RenderSystem.enableDepthTest();
     }
 
-    static void vertex(BufferBuilder b, Matrix4f m, float x, float y, float z, int rgb) {
-        b.vertex(m, x, y, z).color(rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, 255).endVertex();
+    static void point(BufferBuilder b, Matrix4f m, Vec3 v, int rgb, float alpha) {
+        b.vertex(m, (float) v.x, (float) v.y, (float) v.z)
+                .color(rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, (int) (Mth.clamp(alpha, 0, 1) * 255))
+                .endVertex();
+    }
+
+    // направление на небе: поворот вокруг и высота в градусах
+    static Vec3 dome(double yaw, double pitch) {
+        double y = Math.toRadians(yaw), p = Math.toRadians(pitch);
+        return new Vec3(Math.cos(p) * Math.cos(y), Math.sin(p), Math.cos(p) * Math.sin(y)).scale(50);
+    }
+
+    static int mix(int a, int c, float t) {
+        int r = (int) Mth.lerp(t, a >> 16 & 255, c >> 16 & 255);
+        int g = (int) Mth.lerp(t, a >> 8 & 255, c >> 8 & 255);
+        int bl = (int) Mth.lerp(t, a & 255, c & 255);
+        return r << 16 | g << 8 | bl;
+    }
+
+    // мягкое круглое пятно: яркий центр, прозрачные края
+    static void blob(BufferBuilder b, Matrix4f m, Vec3 center, double radius, int rgb, float alpha) {
+        Vec3 n = center.normalize();
+        Vec3 u = n.cross(new Vec3(0, 1, 0.01)).normalize().scale(radius);
+        Vec3 v = n.cross(u).normalize().scale(radius);
+        int parts = radius < 1 ? 6 : 24; // мелким звёздам хватает 6 граней
+        for (int i = 0; i < parts; i++) {
+            double a = i * Math.PI * 2 / parts, c = (i + 1) * Math.PI * 2 / parts;
+            point(b, m, center, rgb, alpha);
+            point(b, m, center.add(u.scale(Math.cos(a))).add(v.scale(Math.sin(a))), rgb, 0);
+            point(b, m, center.add(u.scale(Math.cos(c))).add(v.scale(Math.sin(c))), rgb, 0);
+            point(b, m, center, rgb, alpha);
+        }
+    }
+
+    static void drawSky(Matrix4f m, float partial) {
+        int top = SKIES[sky][0], side = SKIES[sky][1];
+        float now = ticks + partial;
+        Tesselator tess = Tesselator.getInstance();
+        BufferBuilder b = tess.getBuilder();
+
+        // плавный градиент по куполу
+        RenderSystem.disableDepthTest();
+        startDraw(false);
+        b.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        for (int p = -90; p < 90; p += 6) {
+            int low = mix(side, top, (float) Math.pow(Mth.clamp(p / 60f, 0, 1), 0.7));
+            int high = mix(side, top, (float) Math.pow(Mth.clamp((p + 6) / 60f, 0, 1), 0.7));
+            for (int y = 0; y < 360; y += 10) {
+                point(b, m, dome(y, p), low, 1);
+                point(b, m, dome(y + 10, p), low, 1);
+                point(b, m, dome(y + 10, p + 6), high, 1);
+                point(b, m, dome(y, p + 6), high, 1);
+            }
+        }
+        tess.end();
+
+        // свечения, звёзды и сияние
+        RenderSystem.disableDepthTest();
+        startDraw(true);
+        b.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        Random r = new Random(42);
+        int stars = sky == 2 ? 900 : sky == 1 || sky == 3 ? 150 : 400;
+        for (int i = 0; i < stars; i++) {
+            Vec3 at = dome(r.nextDouble() * 360, 8 + r.nextDouble() * 82);
+            float twinkle = 0.6f + 0.4f * Mth.sin(now * 0.1f + i);
+            blob(b, m, at, 0.08 + Math.pow(r.nextDouble(), 4) * 0.35, 0xFFFFFF, twinkle);
+        }
+        if (sky == 1) { // закат: большое солнце
+            blob(b, m, dome(180, 10), 28, 0xFF6622, 0.6f);
+            blob(b, m, dome(180, 10), 9, 0xFFCC66, 0.9f);
+            blob(b, m, dome(180, 10), 4, 0xFFFFDD, 1);
+        } else if (sky == 2) { // космос: туманности и планета
+            int[] colors = {0x5522AA, 0x2244BB, 0xAA2277, 0x116688};
+            for (int i = 0; i < 24; i++) {
+                blob(b, m, dome(i * 15 + r.nextDouble() * 20, 20 + 25 * Math.sin(i * 0.5) + r.nextDouble() * 10),
+                        8 + r.nextDouble() * 10, colors[i % 4], 0.28f);
+            }
+            blob(b, m, dome(40, 40), 9, 0x4466FF, 0.35f);
+            blob(b, m, dome(40, 40), 4, 0x99BBFF, 1);
+        } else if (sky == 3) { // розовое: пушистые облака
+            for (int i = 0; i < 40; i++) {
+                blob(b, m, dome(r.nextDouble() * 360 + now * 0.02, 8 + r.nextDouble() * 35),
+                        4 + r.nextDouble() * 8, i % 2 == 0 ? 0xFF88CC : 0xFFE0F0, 0.2f);
+            }
+        } else if (sky == 4) { // аврора: волны сияния
+            int[] colors = {0x22FF88, 0x22CCFF, 0xAA55FF};
+            for (int k = 0; k < 3; k++) {
+                for (int y = 0; y < 360; y += 4) {
+                    double h1 = 18 + k * 13 + 8 * Math.sin(Math.toRadians(y * 3) + now * 0.03 + k);
+                    double h2 = 18 + k * 13 + 8 * Math.sin(Math.toRadians((y + 4) * 3) + now * 0.03 + k);
+                    float a1 = 0.25f + 0.2f * (float) Math.sin(Math.toRadians(y * 8) - now * 0.05);
+                    float a2 = 0.25f + 0.2f * (float) Math.sin(Math.toRadians((y + 4) * 8) - now * 0.05);
+                    point(b, m, dome(y, h1), colors[k], a1);
+                    point(b, m, dome(y + 4, h2), colors[k], a2);
+                    point(b, m, dome(y + 4, h2 + 18), colors[k], 0);
+                    point(b, m, dome(y, h1 + 18), colors[k], 0);
+                }
+            }
+        } else if (sky == 5) { // кровавое: красная луна
+            blob(b, m, dome(0, 35), 20, 0xFF1100, 0.5f);
+            blob(b, m, dome(0, 35), 6, 0xFF5533, 1);
+            blob(b, m, dome(0, 35), 4, 0xFF8866, 0.8f);
+        }
+        tess.end();
+        endDraw();
     }
 
     @SubscribeEvent
@@ -374,6 +666,6 @@ public class ClientEvents {
     @SubscribeEvent
     public static void title(ScreenEvent.Render.Post e) {
         if (!(e.getScreen() instanceof TitleScreen)) return;
-        e.getGuiGraphics().drawString(Minecraft.getInstance().font, "Visuals 2.0", 4, 4, accent());
+        e.getGuiGraphics().drawString(Minecraft.getInstance().font, "Visuals 3.0", 4, 4, accent());
     }
 }
