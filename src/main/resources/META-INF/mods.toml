@@ -1,0 +1,9 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+
+[[mods]]
+modId="visuals"
+version="1.0.0"
+displayName="Visuals"
+description="HUD, crosshair, trail and hit effects"
