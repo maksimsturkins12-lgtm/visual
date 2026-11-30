@@ -4,6 +4,6 @@ license="MIT"
 
 [[mods]]
 modId="visuals"
-version="1.0.0"
-displayName="Visuals"
+version="4.0.0"
+displayName="CrazyVisuals"
 description="HUD, crosshair, trail and hit effects"

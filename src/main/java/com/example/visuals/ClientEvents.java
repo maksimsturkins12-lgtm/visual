@@ -53,13 +53,15 @@ import java.util.function.Supplier;
 
 @Mod.EventBusSubscriber(modid = Visuals.ID, value = Dist.CLIENT)
 public class ClientEvents {
-    static final KeyMapping MENU = new KeyMapping("Visuals menu",
-            InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, "Visuals");
-    static final KeyMapping TOGGLE = new KeyMapping("Visuals on/off",
-            InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, "Visuals");
+    static final KeyMapping MENU = new KeyMapping("CrazyVisuals menu",
+            InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, "CrazyVisuals");
+    static final KeyMapping TOGGLE = new KeyMapping("CrazyVisuals on/off",
+            InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, "CrazyVisuals");
 
-    static final String[] COLOR_NAMES = {"Голубой", "Розовый", "Зелёный", "Жёлтый", "Фиолетовый"};
-    static final int[] COLORS = {0xFF55FFFF, 0xFFFF66CC, 0xFF55FF77, 0xFFFFDD44, 0xFFAA66FF};
+    static final String[] COLOR_NAMES = {"Голубой", "Розовый", "Зелёный", "Жёлтый", "Фиолетовый",
+            "Красный", "Оранжевый", "Синий", "Белый", "Мятный", "Радужный"};
+    static final int[] COLORS = {0xFF55FFFF, 0xFFFF66CC, 0xFF55FF77, 0xFFFFDD44, 0xFFAA66FF,
+            0xFFFF4455, 0xFFFF9933, 0xFF4477FF, 0xFFFFFFFF, 0xFF99FFD0, 0};
     static final String[] TRAIL_NAMES = {"Выкл", "Неон-лента", "Спираль", "Кольца", "Звёзды", "Радуга"};
     static final String[] OWNER_NAMES = {"Все", "Только я", "Только другие"};
     static final String[] HIT_NAMES = {"Выкл", "Взрыв искр", "Ударная волна", "Молния", "Разрез", "Звездопад"};
@@ -82,6 +84,9 @@ public class ClientEvents {
     }
 
     static int accent() {
+        if (color == COLORS.length - 1) {
+            return 0xFF000000 | Mth.hsvToRgb((System.currentTimeMillis() % 4000L) / 4000f, 0.7f, 1f);
+        }
         return COLORS[color];
     }
 
@@ -158,6 +163,7 @@ public class ClientEvents {
             action.run();
             setMessage(Component.literal(label.get()));
             save();
+            Extra.save();
         }
 
         @Override
@@ -187,24 +193,71 @@ public class ClientEvents {
             super(Component.literal("Visuals"));
         }
 
+        static final String[] TABS = {"Удар", "След", "Мир", "HUD", "Меню"};
+        static int tab = 0;
+        private int row;
+
         @Override
         protected void init() {
-            int left = width / 2 - 155, right = width / 2 + 5, y = height / 2 - 70;
-            add(left, y, () -> "Цвет: " + COLOR_NAMES[color], () -> color = (color + 1) % COLORS.length);
-            add(right, y, () -> "Небо: " + SKY_NAMES[sky], () -> sky = (sky + 1) % SKIES.length);
-            add(left, y + 24, () -> "След: " + TRAIL_NAMES[trail], () -> trail = (trail + 1) % TRAIL_NAMES.length);
-            add(right, y + 24, () -> "След у: " + OWNER_NAMES[owner], () -> owner = (owner + 1) % OWNER_NAMES.length);
-            add(left, y + 48, () -> "Удар: " + HIT_NAMES[hit], () -> hit = (hit + 1) % HIT_NAMES.length);
-            add(right, y + 48, () -> "Время: " + TIME_NAMES[time], () -> time = (time + 1) % TIMES.length);
-            add(left, y + 72, () -> "HUD: " + ON_OFF[hud], () -> hud = 1 - hud);
-            add(right, y + 72, () -> "Прицел: " + ON_OFF[crosshair], () -> crosshair = 1 - crosshair);
-            add(left, y + 96, () -> "Блюр: " + ON_OFF[blur], () -> blur = 1 - blur);
-            add(right, y + 96, () -> "Подсветка цели: " + ON_OFF[target], () -> target = 1 - target);
-            add(width / 2 - 75, y + 120, () -> "Закрыть", this::onClose);
+            row = 0;
+            int top = height / 2 - 80;
+            for (int i = 0; i < TABS.length; i++) {
+                final int id = i;
+                addRenderableWidget(new FancyButton(width / 2 - 155, top + i * 24, 80,
+                        () -> (tab == id ? "> " : "") + TABS[id], () -> {
+                    tab = id;
+                    rebuildWidgets();
+                }));
+            }
+            if (tab == 0) {
+                option(() -> "Вид: " + HIT_NAMES[hit], () -> hit = (hit + 1) % HIT_NAMES.length);
+                option(Extra.HIT_SIZE);
+                option(Extra.HIT_COUNT);
+                option(Extra.HIT_TIME);
+                color();
+            } else if (tab == 1) {
+                option(() -> "Вид: " + TRAIL_NAMES[trail], () -> trail = (trail + 1) % TRAIL_NAMES.length);
+                option(() -> "След у: " + OWNER_NAMES[owner], () -> owner = (owner + 1) % OWNER_NAMES.length);
+                option(Extra.TRAIL_WIDTH);
+                option(Extra.TRAIL_LENGTH);
+                color();
+            } else if (tab == 2) {
+                option(() -> "Небо: " + SKY_NAMES[sky], () -> sky = (sky + 1) % SKIES.length);
+                option(() -> "Время: " + TIME_NAMES[time], () -> time = (time + 1) % TIMES.length);
+                option(Extra.BRIGHT);
+                option(() -> "Подсветка цели: " + ON_OFF[target], () -> target = 1 - target);
+            } else if (tab == 3) {
+                option(() -> "Инфо-панель: " + ON_OFF[hud], () -> hud = 1 - hud);
+                option(() -> "Прицел: " + ON_OFF[crosshair], () -> crosshair = 1 - crosshair);
+                option(Extra.ARMOR);
+                option(Extra.KEYS);
+                option(Extra.KEY_STYLE);
+                option(Extra.KEY_SIZE);
+                option(Extra.KEY_POS);
+            } else {
+                color();
+                option(() -> "Блюр: " + ON_OFF[blur], () -> blur = 1 - blur);
+                option(Extra.SNOW);
+                option(Extra.SNOW_AMOUNT);
+                option(Extra.GLOW);
+            }
+            addRenderableWidget(new FancyButton(width / 2 - 155, top + 144, 80, () -> "Закрыть", this::onClose));
+        }
+
+        private void option(Supplier<String> label, Runnable action) {
+            add(width / 2 - 60, height / 2 - 80 + row++ * 24, label, action);
+        }
+
+        private void option(Extra.Opt o) {
+            option(o::label, o::next);
+        }
+
+        private void color() {
+            option(() -> "Цвет: " + COLOR_NAMES[color], () -> color = (color + 1) % COLORS.length);
         }
 
         private void add(int x, int y, Supplier<String> label, Runnable action) {
-            addRenderableWidget(new FancyButton(x, y, 150, label, action));
+            addRenderableWidget(new FancyButton(x, y, 215, label, action));
         }
 
         @Override
@@ -219,7 +272,8 @@ public class ClientEvents {
                 blurScreen();
             }
             g.fill(0, 0, width, height, 0x50000000);
-            g.drawCenteredString(font, "VISUALS 3.0", width / 2, height / 2 - 90, accent());
+            Extra.menuEffects(g, width, height);
+            g.drawCenteredString(font, "CRAZYVISUALS 4.0", width / 2, height / 2 - 96, accent());
             super.render(g, mouseX, mouseY, partial);
         }
 
@@ -283,7 +337,10 @@ public class ClientEvents {
 
     static final Map<Integer, ArrayDeque<Point>> PATHS = new HashMap<>();
     static final List<Hit> EFFECTS = new ArrayList<>();
-    static final int TRAIL_LIFE = 20, HIT_LIFE = 12;
+    static final int[] TRAIL_LIVES = {10, 20, 35, 60}, HIT_LIVES = {8, 12, 22};
+    static final float[] WIDTHS = {0.5f, 1f, 1.7f, 2.6f}, DETAILS = {0.5f, 1f, 2f, 3.5f};
+    static int TRAIL_LIFE = 20, HIT_LIFE = 12;
+    static float widthScale = 1;
     static int ticks;
     static Level lastLevel;
 
@@ -304,6 +361,8 @@ public class ClientEvents {
         LocalPlayer p = mc.player;
         if (p == null || mc.level == null || mc.isPaused()) return;
         ticks++;
+        TRAIL_LIFE = TRAIL_LIVES[Extra.TRAIL_LENGTH.v];
+        HIT_LIFE = HIT_LIVES[Extra.HIT_TIME.v];
         EFFECTS.removeIf(h -> ticks - h.born > HIT_LIFE);
         for (ArrayDeque<Point> path : PATHS.values()) {
             while (!path.isEmpty() && ticks - path.peekFirst().born > TRAIL_LIFE) path.pollFirst();
@@ -339,7 +398,7 @@ public class ClientEvents {
         Vec3 a = from.subtract(cam), c = to.subtract(cam);
         Vec3 side = c.subtract(a).cross(a);
         if (side.lengthSqr() < 1.0E-8) return;
-        side = side.normalize().scale(width / 2);
+        side = side.normalize().scale(width * widthScale / 2);
         point(b, m, a.add(side), rgb, alpha);
         point(b, m, c.add(side), rgb, alpha);
         point(b, m, c.subtract(side), rgb, alpha);
@@ -381,6 +440,7 @@ public class ClientEvents {
         BufferBuilder b = tess.getBuilder();
         b.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
 
+        widthScale = WIDTHS[Extra.TRAIL_WIDTH.v];
         for (ArrayDeque<Point> path : PATHS.values()) {
             Point prev = null;
             int i = 0;
@@ -418,12 +478,14 @@ public class ClientEvents {
             }
         }
 
+        widthScale = WIDTHS[Extra.HIT_SIZE.v];
+        float detail = DETAILS[Extra.HIT_COUNT.v];
         for (Hit h : EFFECTS) {
             float t = Mth.clamp((now - h.born) / HIT_LIFE, 0, 1);
             float fade = 1 - t;
             Random r = new Random(h.seed);
             if (h.type == 1) {
-                for (int i = 0; i < 28; i++) {
+                for (int i = 0; i < (int) (28 * detail); i++) {
                     Vec3 d = randomDir(r);
                     double far = 0.3 + t * 1.6;
                     glowBeam(b, m, cam, h.pos.add(d.scale(far)), h.pos.add(d.scale(far + 0.4 * fade)),
@@ -434,7 +496,7 @@ public class ClientEvents {
                 ring(b, m, cam, h.pos.add(0, 0.4, 0), 0.1 + t * 1.2, 0.06 * fade, 0xFFFFFF, fade);
                 ring(b, m, cam, h.pos.add(0, -0.4, 0), 0.1 + t * 1.2, 0.06 * fade, base, fade);
             } else if (h.type == 3) {
-                for (int i = 0; i < 3; i++) {
+                for (int i = 0; i < (int) (3 * detail) + 1; i++) {
                     Vec3 prev = h.pos.add((r.nextDouble() - 0.5), 3, (r.nextDouble() - 0.5));
                     for (int s = 1; s <= 8; s++) {
                         double spread = s == 8 ? 0 : 0.7;
@@ -454,7 +516,7 @@ public class ClientEvents {
                     beam(b, m, cam, h.pos.subtract(d), h.pos.add(d), 0.05 * fade, 0xFFFFFF, fade);
                 }
             } else if (h.type == 5) {
-                for (int i = 0; i < 14; i++) {
+                for (int i = 0; i < (int) (14 * detail); i++) {
                     Vec3 d = randomDir(r).scale(t * 1.5);
                     Vec3 at = h.pos.add(d.x, Math.abs(d.y) + t * 0.8 - t * t * 1.8, d.z);
                     star(b, m, cam, at, 0.16 * fade, Mth.hsvToRgb(r.nextFloat(), 0.5f, 1f), fade);
@@ -666,6 +728,6 @@ public class ClientEvents {
     @SubscribeEvent
     public static void title(ScreenEvent.Render.Post e) {
         if (!(e.getScreen() instanceof TitleScreen)) return;
-        e.getGuiGraphics().drawString(Minecraft.getInstance().font, "Visuals 3.0", 4, 4, accent());
+        e.getGuiGraphics().drawString(Minecraft.getInstance().font, "CrazyVisuals 4.0", 4, 4, accent());
     }
 }
