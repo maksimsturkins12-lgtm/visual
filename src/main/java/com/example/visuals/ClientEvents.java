@@ -246,6 +246,7 @@ public class ClientEvents {
                 option(Cosmetics.WHO);
             } else if (tab == 6) {
                 option(Maps.MINI);
+                option(Maps.SHAPE);
                 option(Maps.SIZE);
                 option(Maps.ZOOM);
                 option(Maps.MOBS);
@@ -288,7 +289,7 @@ public class ClientEvents {
             }
             g.fill(0, 0, width, height, 0x50000000);
             Extra.menuEffects(g, width, height);
-            g.drawCenteredString(font, "CRAZYVISUALS 5.0", width / 2, height / 2 - 104, accent());
+            g.drawCenteredString(font, "CRAZYVISUALS 6.0", width / 2, height / 2 - 104, accent());
             super.render(g, mouseX, mouseY, partial);
         }
 
@@ -408,28 +409,46 @@ public class ClientEvents {
         EFFECTS.add(new Hit(t.position().add(0, t.getBbHeight() * 0.6, 0), ticks, hit));
     }
 
-    // полоса от a до b, всегда повёрнута к камере
+    // мягкий луч: яркая середина, края растворяются
     static void beam(BufferBuilder b, Matrix4f m, Vec3 cam, Vec3 from, Vec3 to, double width, int rgb, float alpha) {
         Vec3 a = from.subtract(cam), c = to.subtract(cam);
         Vec3 side = c.subtract(a).cross(a);
         if (side.lengthSqr() < 1.0E-8) return;
         side = side.normalize().scale(width * widthScale / 2);
-        point(b, m, a.add(side), rgb, alpha);
-        point(b, m, c.add(side), rgb, alpha);
-        point(b, m, c.subtract(side), rgb, alpha);
-        point(b, m, a.subtract(side), rgb, alpha);
+        for (int k = -1; k <= 1; k += 2) {
+            Vec3 edge = side.scale(k);
+            point(b, m, a, rgb, alpha);
+            point(b, m, c, rgb, alpha);
+            point(b, m, c.add(edge), rgb, 0);
+            point(b, m, a.add(edge), rgb, 0);
+        }
     }
 
-    // свечение: широкая прозрачная полоса и яркая сердцевина
+    // ореол, цветное свечение и белая сердцевина
     static void glowBeam(BufferBuilder b, Matrix4f m, Vec3 cam, Vec3 from, Vec3 to, double width, int rgb, float alpha) {
-        beam(b, m, cam, from, to, width * 3, rgb, alpha * 0.25f);
-        beam(b, m, cam, from, to, width, rgb, alpha);
+        beam(b, m, cam, from, to, width * 5, rgb, alpha * 0.22f);
+        beam(b, m, cam, from, to, width * 1.8, rgb, alpha);
+        beam(b, m, cam, from, to, width * 0.6, mix(rgb, 0xFFFFFF, 0.75f), alpha);
+    }
+
+    // круглое свечение, повёрнутое к камере
+    static void orb(BufferBuilder b, Matrix4f m, Vec3 cam, Vec3 center, double radius, int rgb, float alpha) {
+        Vec3 c = center.subtract(cam);
+        Vec3 u = c.cross(new Vec3(0, 1, 0.001)).normalize().scale(radius * widthScale);
+        Vec3 v = c.cross(u).normalize().scale(radius * widthScale);
+        for (int i = 0; i < 12; i++) {
+            double p = i * Math.PI / 6, q = (i + 1) * Math.PI / 6;
+            point(b, m, c, rgb, alpha);
+            point(b, m, c.add(u.scale(Math.cos(p))).add(v.scale(Math.sin(p))), rgb, 0);
+            point(b, m, c.add(u.scale(Math.cos(q))).add(v.scale(Math.sin(q))), rgb, 0);
+            point(b, m, c, rgb, alpha);
+        }
     }
 
     static void ring(BufferBuilder b, Matrix4f m, Vec3 cam, Vec3 center, double radius, double width, int rgb, float alpha) {
         Vec3 prev = center.add(radius, 0, 0);
-        for (int i = 1; i <= 24; i++) {
-            double a = i * Math.PI * 2 / 24;
+        for (int i = 1; i <= 40; i++) {
+            double a = i * Math.PI * 2 / 40;
             Vec3 next = center.add(Math.cos(a) * radius, 0, Math.sin(a) * radius);
             glowBeam(b, m, cam, prev, next, width, rgb, alpha);
             prev = next;
@@ -437,9 +456,9 @@ public class ClientEvents {
     }
 
     static void star(BufferBuilder b, Matrix4f m, Vec3 cam, Vec3 c, double size, int rgb, float alpha) {
-        glowBeam(b, m, cam, c.add(-size, 0, 0), c.add(size, 0, 0), size * 0.25, rgb, alpha);
-        glowBeam(b, m, cam, c.add(0, -size, 0), c.add(0, size, 0), size * 0.25, rgb, alpha);
-        glowBeam(b, m, cam, c.add(0, 0, -size), c.add(0, 0, size), size * 0.25, rgb, alpha);
+        orb(b, m, cam, c, size * 1.8, rgb, alpha * 0.6f);
+        glowBeam(b, m, cam, c.add(-size, 0, 0), c.add(size, 0, 0), size * 0.12, rgb, alpha);
+        glowBeam(b, m, cam, c.add(0, -size, 0), c.add(0, size, 0), size * 0.12, rgb, alpha);
     }
 
     static Vec3 randomDir(Random r) {
@@ -517,6 +536,11 @@ public class ClientEvents {
                         }
                     }
                 }
+                if (prev != null && prev.pos.distanceToSqr(pt.pos) < 9) {
+                    // мягкая дымка вдоль следа
+                    orb(b, m, cam, prev.pos.add(pt.pos).scale(0.5), 0.15 + 0.2 * fade, base, fade * 0.18f);
+                    orb(b, m, cam, pt.pos, 0.12 + 0.18 * fade, base, fade * 0.18f);
+                }
                 // мелкая пыльца вокруг любого следа
                 Random dust = new Random(pt.born * 7919L);
                 for (int k = 0; k < 4; k++) {
@@ -533,6 +557,8 @@ public class ClientEvents {
             float t = Mth.clamp((now - h.born) / HIT_LIFE, 0, 1);
             float fade = 1 - t;
             Random r = new Random(h.seed);
+            orb(b, m, cam, h.pos, 0.5 + t * 1.2, base, fade * fade * 0.8f);
+            orb(b, m, cam, h.pos, 0.25 + t * 0.4, 0xFFFFFF, (float) Math.pow(fade, 4));
             // общие слои: вспышка, осколки с гравитацией, кольцо
             Random extra = new Random(h.seed ^ 55L);
             if (t < 0.3f) {
@@ -825,6 +851,6 @@ public class ClientEvents {
     @SubscribeEvent
     public static void title(ScreenEvent.Render.Post e) {
         if (!(e.getScreen() instanceof TitleScreen)) return;
-        e.getGuiGraphics().drawString(Minecraft.getInstance().font, "CrazyVisuals 5.0", 4, 4, accent());
+        e.getGuiGraphics().drawString(Minecraft.getInstance().font, "CrazyVisuals 6.0", 4, 4, accent());
     }
 }

@@ -4,10 +4,14 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.BiomeColors;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.texture.DynamicTexture;
+import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
@@ -35,6 +39,7 @@ public class Maps {
     static final Extra.Opt SIZE = new Extra.Opt("mapSize", "Размер", 1, "Маленькая", "Средняя", "Большая");
     static final Extra.Opt ZOOM = new Extra.Opt("mapZoom", "Приближение", 1, "x2", "x1", "x0.5");
     static final Extra.Opt MOBS = new Extra.Opt("mapMobs", "Точки мобов", 1, "Выкл", "Вкл");
+    static final Extra.Opt SHAPE = new Extra.Opt("mapShape", "Форма", 0, "Круглая", "Квадратная");
 
     static final KeyMapping OPEN = new KeyMapping("CrazyVisuals map",
             InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_M, "CrazyVisuals");
@@ -49,6 +54,8 @@ public class Maps {
 
     // изученные чанки: ключ -> 256 цветов
     private static final Map<Long, int[]> CHUNKS = new HashMap<>();
+    private static final Map<Long, int[]> HEIGHTS = new HashMap<>();
+    private static final Map<BlockState, Integer> COLORS = new HashMap<>();
     private static Level world;
     private static int ticks, cursor;
     private static Canvas mini;
@@ -68,21 +75,28 @@ public class Maps {
             this.id = Minecraft.getInstance().getTextureManager().register(name, texture);
         }
 
-        void paint(double centerX, double centerZ, double blocksPerPixel) {
+        void paint(double centerX, double centerZ, double blocksPerPixel, boolean round) {
             NativeImage img = texture.getPixels();
             if (img == null) return;
-            long last = Long.MIN_VALUE;
-            int[] data = null;
+            double half = size / 2.0;
             for (int px = 0; px < size; px++) {
                 for (int pz = 0; pz < size; pz++) {
-                    int x = (int) Math.floor(centerX + (px - size / 2) * blocksPerPixel);
-                    int z = (int) Math.floor(centerZ + (pz - size / 2) * blocksPerPixel);
-                    long k = key(x >> 4, z >> 4);
-                    if (k != last) {
-                        last = k;
-                        data = CHUNKS.get(k);
+                    if (round && Math.hypot(px + 0.5 - half, pz + 0.5 - half) > half) {
+                        img.setPixelRGBA(px, pz, 0);
+                        continue;
                     }
-                    int rgb = data == null ? 0x14141C : data[(z & 15) * 16 + (x & 15)];
+                    int x = (int) Math.floor(centerX + (px - half) * blocksPerPixel);
+                    int z = (int) Math.floor(centerZ + (pz - half) * blocksPerPixel);
+                    int[] data = CHUNKS.get(key(x >> 4, z >> 4));
+                    int rgb = 0x101018;
+                    if (data != null) {
+                        rgb = data[(z & 15) * 16 + (x & 15)];
+                        // свет с северо-запада по перепаду высот
+                        int h = height(x, z, 0);
+                        int slope = (h - height(x - 1, z, h)) + (h - height(x, z - 1, h));
+                        if (slope > 0) rgb = ClientEvents.mix(rgb, 0xFFFFE0, Math.min(0.3f, slope * 0.09f));
+                        else if (slope < 0) rgb = ClientEvents.mix(rgb, 0x000018, Math.min(0.45f, -slope * 0.12f));
+                    }
                     // NativeImage хранит цвет как ABGR
                     img.setPixelRGBA(px, pz, 0xFF000000 | (rgb & 255) << 16 | (rgb & 0xFF00) | (rgb >> 16 & 255));
                 }
@@ -91,14 +105,46 @@ public class Maps {
         }
     }
 
+    private static int height(int x, int z, int fallback) {
+        int[] data = HEIGHTS.get(key(x >> 4, z >> 4));
+        return data == null ? fallback : data[(z & 15) * 16 + (x & 15)];
+    }
+
+    // средний цвет текстуры блока
+    private static int textureColor(BlockState state) {
+        return COLORS.computeIfAbsent(state, s -> {
+            TextureAtlasSprite sprite = Minecraft.getInstance().getBlockRenderer().getBlockModelShaper().getParticleIcon(s);
+            long r = 0, g = 0, b = 0, n = 0;
+            int w = sprite.contents().width(), h = sprite.contents().height();
+            for (int x = 0; x < w; x++) {
+                for (int y = 0; y < h; y++) {
+                    int abgr = sprite.getPixelRGBA(0, x, y);
+                    if ((abgr >>> 24) < 20) continue;
+                    r += abgr & 255;
+                    g += abgr >> 8 & 255;
+                    b += abgr >> 16 & 255;
+                    n++;
+                }
+            }
+            return n == 0 ? 0x808080 : (int) (r / n) << 16 | (int) (g / n) << 8 | (int) (b / n);
+        });
+    }
+
+    private static int multiply(int a, int t) {
+        int r = (a >> 16 & 255) * (t >> 16 & 255) / 255;
+        int g = (a >> 8 & 255) * (t >> 8 & 255) / 255;
+        int b = (a & 255) * (t & 255) / 255;
+        return r << 16 | g << 8 | b;
+    }
+
     private static void scan(Level level, int cx, int cz, int playerY) {
         if (!level.getChunkSource().hasChunk(cx, cz)) return;
         LevelChunk chunk = level.getChunk(cx, cz);
         int[] data = new int[256];
+        int[] heights = new int[256];
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         boolean roof = level.dimensionType().hasCeiling();
         for (int x = 0; x < 16; x++) {
-            int previous = Integer.MIN_VALUE;
             for (int z = 0; z < 16; z++) {
                 int y = roof ? playerY + 1 : chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
                 pos.set((cx << 4) + x, y, (cz << 4) + z);
@@ -107,15 +153,28 @@ public class Maps {
                     pos.move(0, -1, 0);
                     state = chunk.getBlockState(pos);
                 }
-                int rgb = state.getMapColor(level, pos).col;
-                // тени по высоте дают рельеф
-                if (previous != Integer.MIN_VALUE && pos.getY() != previous) {
-                    rgb = ClientEvents.mix(rgb, pos.getY() > previous ? 0xFFFFFF : 0, 0.18f);
+                int rgb;
+                int top = pos.getY();
+                if (state.getFluidState().is(FluidTags.WATER)) {
+                    int water = BiomeColors.getAverageWaterColor(Minecraft.getInstance().level, pos);
+                    int depth = 0;
+                    while (depth < 24 && chunk.getBlockState(pos).getFluidState().is(FluidTags.WATER)) {
+                        pos.move(0, -1, 0);
+                        depth++;
+                    }
+                    int floor = textureColor(chunk.getBlockState(pos));
+                    rgb = ClientEvents.mix(floor, ClientEvents.mix(water, 0x000830, depth / 40f),
+                            Math.min(0.9f, 0.55f + depth * 0.05f));
+                } else {
+                    rgb = textureColor(state);
+                    int tint = Minecraft.getInstance().getBlockColors().getColor(state, level, pos, 0);
+                    if (tint != -1) rgb = multiply(rgb, tint);
                 }
-                previous = pos.getY();
+                heights[z * 16 + x] = top;
                 data[z * 16 + x] = rgb;
             }
         }
+        HEIGHTS.put(key(cx, cz), heights);
         CHUNKS.put(key(cx, cz), data);
     }
 
@@ -126,6 +185,8 @@ public class Maps {
         if (mc.level != world) {
             world = mc.level;
             CHUNKS.clear();
+            HEIGHTS.clear();
+            COLORS.clear();
         }
         if (mc.player == null || mc.level == null) return;
         while (OPEN.consumeClick()) {
@@ -139,8 +200,8 @@ public class Maps {
             scan(mc.level, px + cursor % side - radius, pz + cursor / side - radius, mc.player.getBlockY());
         }
         if (MINI.v == 1 && ++ticks % 5 == 0) {
-            if (mini == null) mini = new Canvas("crazyvisuals_mini", 96);
-            mini.paint(mc.player.getX(), mc.player.getZ(), new double[]{0.5, 1, 2}[ZOOM.v]);
+            if (mini == null) mini = new Canvas("crazyvisuals_mini", 192);
+            mini.paint(mc.player.getX(), mc.player.getZ(), new double[]{0.25, 0.5, 1}[ZOOM.v], SHAPE.v == 0);
         }
     }
 
@@ -165,10 +226,26 @@ public class Maps {
         int size = new int[]{64, 90, 120}[SIZE.v];
         int x = g.guiWidth() - size - 6, y = 6;
         int accent = ClientEvents.accent();
-        g.fill(x - 2, y - 2, x + size + 2, y + size + 2, accent);
-        g.fill(x - 1, y - 1, x + size + 1, y + size + 1, 0xFF000000);
+        boolean round = SHAPE.v == 0;
+        double cx = x + size / 2.0, cy = y + size / 2.0;
+        if (!round) {
+            g.fill(x - 2, y - 2, x + size + 2, y + size + 2, 0xFF101014);
+            g.renderOutline(x - 1, y - 1, size + 2, size + 2, accent);
+        }
+        RenderSystem.enableBlend();
         g.blit(mini.id, x, y, size, size, 0, 0, mini.size, mini.size, mini.size, mini.size);
-        double scale = size / (mini.size * new double[]{0.5, 1, 2}[ZOOM.v]);
+        if (round) {
+            // гладкая рамка по кругу
+            for (int i = 0; i < 720; i++) {
+                double a = i * Math.PI / 360;
+                for (int r = 0; r < 4; r++) {
+                    int px = (int) Math.floor(cx + Math.cos(a) * (size / 2.0 + r - 1));
+                    int py = (int) Math.floor(cy + Math.sin(a) * (size / 2.0 + r - 1));
+                    g.fill(px, py, px + 1, py + 1, r == 1 || r == 2 ? accent : 0xFF101014);
+                }
+            }
+        }
+        double scale = size / (mini.size * new double[]{0.25, 0.5, 1}[ZOOM.v]);
         if (MOBS.v == 1) {
             for (Entity en : mc.level.entitiesForRendering()) {
                 if (en == mc.player || !(en instanceof LivingEntity) || en.isInvisible()) continue;
@@ -176,6 +253,7 @@ public class Maps {
                 int px = x + size / 2 + (int) ((en.getX() - mc.player.getX()) * scale);
                 int py = y + size / 2 + (int) ((en.getZ() - mc.player.getZ()) * scale);
                 if (px < x || py < y || px > x + size - 2 || py > y + size - 2) continue;
+                if (round && Math.hypot(px - cx, py - cy) > size / 2.0 - 3) continue;
                 int c = en instanceof Player ? 0xFFFFFFFF : en instanceof Enemy ? 0xFFFF3333 : 0xFF55FF55;
                 g.fill(px - 1, py - 1, px + 2, py + 2, 0xFF000000);
                 g.fill(px, py, px + 2, py + 2, c);
@@ -202,11 +280,11 @@ public class Maps {
 
         @Override
         public void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
-            if (canvas == null) canvas = new Canvas("crazyvisuals_world", 384);
+            if (canvas == null) canvas = new Canvas("crazyvisuals_world", 512);
             int size = Math.max(width, height);
             double screenPerBlock = zoom;
             if (dirty || ++frames % 30 == 0) {
-                canvas.paint(centerX, centerZ, size / screenPerBlock / canvas.size);
+                canvas.paint(centerX, centerZ, size / screenPerBlock / canvas.size, false);
                 dirty = false;
             }
             g.blit(canvas.id, (width - size) / 2, (height - size) / 2, size, size, 0, 0,
