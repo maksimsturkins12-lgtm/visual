@@ -62,9 +62,9 @@ public class ClientEvents {
             "Красный", "Оранжевый", "Синий", "Белый", "Мятный", "Радужный"};
     static final int[] COLORS = {0xFF55FFFF, 0xFFFF66CC, 0xFF55FF77, 0xFFFFDD44, 0xFFAA66FF,
             0xFFFF4455, 0xFFFF9933, 0xFF4477FF, 0xFFFFFFFF, 0xFF99FFD0, 0};
-    static final String[] TRAIL_NAMES = {"Выкл", "Неон-лента", "Спираль", "Кольца", "Звёзды", "Радуга"};
+    static final String[] TRAIL_NAMES = {"Выкл", "Неон-лента", "Спираль", "Кольца", "Звёзды", "Радуга", "Пламя", "Электро", "Бабочки"};
     static final String[] OWNER_NAMES = {"Все", "Только я", "Только другие"};
-    static final String[] HIT_NAMES = {"Выкл", "Взрыв искр", "Ударная волна", "Молния", "Разрез", "Звездопад"};
+    static final String[] HIT_NAMES = {"Выкл", "Взрыв искр", "Ударная волна", "Молния", "Разрез", "Звездопад", "Супернова", "Вихрь", "Кристаллы"};
     static final String[] SKY_NAMES = {"Обычное", "Закат", "Космос", "Розовое", "Аврора", "Кровавое"};
     // верх неба, горизонт
     static final int[][] SKIES = {null, {0x2B2F77, 0xFF8844}, {0x02020A, 0x1A1040},
@@ -193,17 +193,17 @@ public class ClientEvents {
             super(Component.literal("Visuals"));
         }
 
-        static final String[] TABS = {"Удар", "След", "Мир", "HUD", "Меню"};
+        static final String[] TABS = {"Удар", "След", "Мир", "HUD", "Меню", "Одежда", "Карта"};
         static int tab = 0;
         private int row;
 
         @Override
         protected void init() {
             row = 0;
-            int top = height / 2 - 80;
+            int top = height / 2 - 90;
             for (int i = 0; i < TABS.length; i++) {
                 final int id = i;
-                addRenderableWidget(new FancyButton(width / 2 - 155, top + i * 24, 80,
+                addRenderableWidget(new FancyButton(width / 2 - 155, top + i * 22, 80,
                         () -> (tab == id ? "> " : "") + TABS[id], () -> {
                     tab = id;
                     rebuildWidgets();
@@ -234,6 +234,21 @@ public class ClientEvents {
                 option(Extra.KEY_STYLE);
                 option(Extra.KEY_SIZE);
                 option(Extra.KEY_POS);
+            } else if (tab == 5) {
+                option(Cosmetics.WINGS);
+                option(Cosmetics.HAT);
+                option(Cosmetics.AURA);
+                option(Cosmetics.BACK);
+                option(Cosmetics.GLASSES);
+                option(Cosmetics.SIZE);
+                option(Cosmetics.SPEED);
+                option(Cosmetics.TINT);
+                option(Cosmetics.WHO);
+            } else if (tab == 6) {
+                option(Maps.MINI);
+                option(Maps.SIZE);
+                option(Maps.ZOOM);
+                option(Maps.MOBS);
             } else {
                 color();
                 option(() -> "Блюр: " + ON_OFF[blur], () -> blur = 1 - blur);
@@ -241,11 +256,11 @@ public class ClientEvents {
                 option(Extra.SNOW_AMOUNT);
                 option(Extra.GLOW);
             }
-            addRenderableWidget(new FancyButton(width / 2 - 155, top + 144, 80, () -> "Закрыть", this::onClose));
+            addRenderableWidget(new FancyButton(width / 2 - 155, top + 154, 80, () -> "Закрыть", this::onClose));
         }
 
         private void option(Supplier<String> label, Runnable action) {
-            add(width / 2 - 60, height / 2 - 80 + row++ * 24, label, action);
+            add(width / 2 - 60, height / 2 - 90 + row++ * 22, label, action);
         }
 
         private void option(Extra.Opt o) {
@@ -273,7 +288,7 @@ public class ClientEvents {
             }
             g.fill(0, 0, width, height, 0x50000000);
             Extra.menuEffects(g, width, height);
-            g.drawCenteredString(font, "CRAZYVISUALS 4.0", width / 2, height / 2 - 96, accent());
+            g.drawCenteredString(font, "CRAZYVISUALS 5.0", width / 2, height / 2 - 104, accent());
             super.render(g, mouseX, mouseY, partial);
         }
 
@@ -466,6 +481,34 @@ public class ClientEvents {
                             Vec3 at = pt.pos.add(randomDir(r).scale(0.45)).add(0, (1 - fade) * 0.4, 0);
                             star(b, m, cam, at, 0.09 * fade, k == 0 ? base : 0xFFFFFF, fade);
                         }
+                    } else if (trail == 6) {
+                        Random r = new Random(pt.born * 131L);
+                        for (int k = 0; k < 8; k++) {
+                            Vec3 at = pt.pos.add(randomDir(r).scale(0.25)).add(0, (1 - fade) * (0.5 + r.nextDouble()), 0);
+                            int rgb = mix(0xCC1100, 0xFFEE55, fade * r.nextFloat());
+                            glowBeam(b, m, cam, at, at.add(0, 0.18 * fade, 0), 0.07 * fade, rgb, fade);
+                        }
+                    } else if (trail == 7) {
+                        Random r = new Random(pt.born * 977L + ticks / 2);
+                        for (int k = 0; k < 3; k++) {
+                            Vec3 mid = prev.pos.add(pt.pos).scale(0.5).add(randomDir(r).scale(0.5));
+                            int rgb = k == 0 ? 0xFFFFFF : base;
+                            glowBeam(b, m, cam, prev.pos, mid, 0.035, rgb, fade);
+                            glowBeam(b, m, cam, mid, pt.pos, 0.035, rgb, fade);
+                            glowBeam(b, m, cam, mid, mid.add(randomDir(r).scale(0.35)), 0.02, base, fade * 0.7f);
+                        }
+                    } else if (trail == 8) {
+                        if (pt.born % 3 == 0) {
+                            Random r = new Random(pt.born * 53L);
+                            Vec3 c = pt.pos.add(randomDir(r).scale(0.5)).add(0, (1 - fade) * 0.7, 0);
+                            double flap = Math.abs(Math.sin(now * 0.8 + pt.born));
+                            Vec3 side = new Vec3(r.nextDouble() - 0.5, 0, r.nextDouble() - 0.5).normalize().scale(0.16);
+                            for (int k = -1; k <= 1; k += 2) {
+                                Vec3 tip = c.add(side.scale(k * (0.4 + flap * 0.6))).add(0, 0.12 * (1 - flap), 0);
+                                glowBeam(b, m, cam, c, tip.add(0, 0.07, 0), 0.06 * fade, base, fade);
+                                glowBeam(b, m, cam, c, tip.add(0, -0.05, 0), 0.04 * fade, 0xFFFFFF, fade);
+                            }
+                        }
                     } else if (trail == 5) {
                         for (int k = 0; k < 6; k++) {
                             int rgb = Mth.hsvToRgb(k / 6f, 0.9f, 1f);
@@ -473,6 +516,12 @@ public class ClientEvents {
                             beam(b, m, cam, prev.pos.add(up), pt.pos.add(up), 0.08, rgb, fade * 0.8f);
                         }
                     }
+                }
+                // мелкая пыльца вокруг любого следа
+                Random dust = new Random(pt.born * 7919L);
+                for (int k = 0; k < 4; k++) {
+                    Vec3 at = pt.pos.add(randomDir(dust).scale(0.2 + (1 - fade) * 0.7));
+                    star(b, m, cam, at, 0.025 * fade, k % 2 == 0 ? base : 0xFFFFFF, fade * 0.8f);
                 }
                 prev = pt;
             }
@@ -484,7 +533,55 @@ public class ClientEvents {
             float t = Mth.clamp((now - h.born) / HIT_LIFE, 0, 1);
             float fade = 1 - t;
             Random r = new Random(h.seed);
-            if (h.type == 1) {
+            // общие слои: вспышка, осколки с гравитацией, кольцо
+            Random extra = new Random(h.seed ^ 55L);
+            if (t < 0.3f) {
+                for (int i = 0; i < 12; i++) {
+                    Vec3 d = randomDir(extra).scale(0.9 * (1 - t));
+                    glowBeam(b, m, cam, h.pos, h.pos.add(d), 0.09 * (0.3 - t) * 3, 0xFFFFFF, 1 - t * 3);
+                }
+            }
+            for (int i = 0; i < (int) (30 * detail); i++) {
+                Vec3 d = randomDir(extra).scale(0.6 + extra.nextDouble() * 1.4);
+                Vec3 from = h.pos.add(d.x * t, d.y * t - t * t * 0.9, d.z * t);
+                glowBeam(b, m, cam, from, from.add(d.scale(0.08 * fade)), 0.022, i % 2 == 0 ? base : 0xFFFFFF, fade);
+            }
+            ring(b, m, cam, h.pos.add(0, -0.5, 0), 0.2 + Math.sqrt(t) * 1.3, 0.025 * fade, base, fade * 0.7f);
+
+            if (h.type == 6) {
+                for (int k = 0; k < 14; k++) {
+                    double lat = -Math.PI / 2 + Math.PI * k / 13;
+                    ring(b, m, cam, h.pos.add(0, Math.sin(lat) * (0.3 + t * 1.5), 0), Math.cos(lat) * (0.3 + t * 1.5),
+                            0.025 * fade, mix(0xFFFFFF, base, k / 13f), fade);
+                }
+                for (int i = 0; i < (int) (20 * detail); i++) {
+                    Vec3 d = randomDir(r);
+                    glowBeam(b, m, cam, h.pos.add(d.scale(t * 2)), h.pos.add(d.scale(t * 2 + 0.8 * fade)), 0.04, base, fade);
+                }
+            } else if (h.type == 7) {
+                for (int k = 0; k < 4; k++) {
+                    Vec3 prev = null;
+                    for (int i = 0; i <= 24; i++) {
+                        double a = i * 0.35 + k * Math.PI / 2 + t * 9;
+                        double radius = (0.2 + i / 24.0 * 0.9) * (0.5 + t);
+                        Vec3 next = h.pos.add(Math.cos(a) * radius, -0.9 + i * 0.09, Math.sin(a) * radius);
+                        if (prev != null) glowBeam(b, m, cam, prev, next, 0.07 * fade, k % 2 == 0 ? base : 0xFFFFFF, fade);
+                        prev = next;
+                    }
+                }
+            } else if (h.type == 8) {
+                for (int i = 0; i < (int) (14 * detail); i++) {
+                    Vec3 d = randomDir(r);
+                    Vec3 c = h.pos.add(d.scale(0.2 + Math.sqrt(t) * 1.3));
+                    Vec3 tip = c.add(d.scale(0.45 * fade)), back = c.subtract(d.scale(0.15 * fade));
+                    Vec3 s1 = d.cross(new Vec3(0, 1, 0)).normalize().scale(0.1 * fade);
+                    Vec3 s2 = d.cross(s1).normalize().scale(0.1 * fade);
+                    for (Vec3 s : new Vec3[]{s1, s2, s1.scale(-1), s2.scale(-1)}) {
+                        glowBeam(b, m, cam, tip, c.add(s), 0.018, base, fade);
+                        glowBeam(b, m, cam, back, c.add(s), 0.018, 0xFFFFFF, fade);
+                    }
+                }
+            } else if (h.type == 1) {
                 for (int i = 0; i < (int) (28 * detail); i++) {
                     Vec3 d = randomDir(r);
                     double far = 0.3 + t * 1.6;
@@ -728,6 +825,6 @@ public class ClientEvents {
     @SubscribeEvent
     public static void title(ScreenEvent.Render.Post e) {
         if (!(e.getScreen() instanceof TitleScreen)) return;
-        e.getGuiGraphics().drawString(Minecraft.getInstance().font, "CrazyVisuals 4.0", 4, 4, accent());
+        e.getGuiGraphics().drawString(Minecraft.getInstance().font, "CrazyVisuals 5.0", 4, 4, accent());
     }
 }

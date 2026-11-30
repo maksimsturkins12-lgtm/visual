@@ -41,6 +41,7 @@ public class Extra {
             this.v = def;
             this.values = values;
             ALL.add(this);
+            apply(this);
         }
 
         String label() {
@@ -71,25 +72,35 @@ public class Extra {
 
     static final Path FILE = FMLPaths.CONFIGDIR.get().resolve("crazyvisuals.properties");
 
-    static {
-        Properties p = new Properties();
-        if (Files.exists(FILE)) {
-            try (InputStream in = Files.newInputStream(FILE)) {
-                p.load(in);
-            } catch (IOException ignored) {
+    static void apply(Opt o) {
+        Integer v = saved(o.key);
+        if (v != null && v >= 0 && v < o.values.length) o.v = v;
+    }
+
+    private static Properties loaded;
+
+    private static Integer saved(String key) {
+        if (loaded == null) {
+            loaded = new Properties();
+            Path file = FMLPaths.CONFIGDIR.get().resolve("crazyvisuals.properties");
+            if (Files.exists(file)) {
+                try (InputStream in = Files.newInputStream(file)) {
+                    loaded.load(in);
+                } catch (IOException ignored) {
+                }
             }
         }
-        for (Opt o : ALL) {
-            try {
-                int v = Integer.parseInt(p.getProperty(o.key, "" + o.v));
-                if (v >= 0 && v < o.values.length) o.v = v;
-            } catch (NumberFormatException ignored) {
-            }
+        try {
+            String s = loaded.getProperty(key);
+            return s == null ? null : Integer.parseInt(s);
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 
     static void save() {
         Properties p = new Properties();
+        if (loaded != null) p.putAll(loaded);
         for (Opt o : ALL) p.setProperty(o.key, "" + o.v);
         try (OutputStream out = Files.newOutputStream(FILE)) {
             p.store(out, "CrazyVisuals");
