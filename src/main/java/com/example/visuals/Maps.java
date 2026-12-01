@@ -269,7 +269,8 @@ public class Maps {
         private static Canvas canvas;
         private double centerX, centerZ, zoom = 2;
         private boolean dirty = true;
-        private int frames;
+        private double paintedX, paintedZ, paintedZoom;
+        private long paintedAt;
 
         WorldMap() {
             super(Component.literal("Карта"));
@@ -280,15 +281,29 @@ public class Maps {
 
         @Override
         public void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
-            if (canvas == null) canvas = new Canvas("crazyvisuals_world", 512);
-            int size = Math.max(width, height);
+            if (canvas == null) canvas = new Canvas("crazyvisuals_world", 768);
+            // картинка больше экрана: при перетаскивании она сдвигается, а не перерисовывается
+            int size = Math.max(width, height) * 2;
             double screenPerBlock = zoom;
-            if (dirty || ++frames % 30 == 0) {
-                canvas.paint(centerX, centerZ, size / screenPerBlock / canvas.size, false);
+            double margin = size / 5.0;
+            long now = System.currentTimeMillis();
+            if (dirty || paintedZoom != zoom || now - paintedAt > 2000
+                    || Math.abs(centerX - paintedX) * zoom > margin || Math.abs(centerZ - paintedZ) * zoom > margin) {
+                double perPixel = size / zoom / canvas.size;
+                // центр по сетке пикселей, чтобы картинка не рябила
+                paintedX = Math.round(centerX / perPixel) * perPixel;
+                paintedZ = Math.round(centerZ / perPixel) * perPixel;
+                paintedZoom = zoom;
+                paintedAt = now;
+                canvas.paint(paintedX, paintedZ, perPixel, false);
                 dirty = false;
             }
-            g.blit(canvas.id, (width - size) / 2, (height - size) / 2, size, size, 0, 0,
-                    canvas.size, canvas.size, canvas.size, canvas.size);
+            g.fill(0, 0, width, height, 0xFF101018);
+            g.pose().pushPose();
+            g.pose().translate((width - size) / 2.0 + (paintedX - centerX) * zoom,
+                    (height - size) / 2.0 + (paintedZ - centerZ) * zoom, 0);
+            g.blit(canvas.id, 0, 0, size, size, 0, 0, canvas.size, canvas.size, canvas.size, canvas.size);
+            g.pose().popPose();
             Minecraft mc = Minecraft.getInstance();
             int px = width / 2 + (int) ((mc.player.getX() - centerX) * screenPerBlock);
             int py = height / 2 + (int) ((mc.player.getZ() - centerZ) * screenPerBlock);
@@ -304,7 +319,6 @@ public class Maps {
         public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
             centerX -= dx / zoom;
             centerZ -= dy / zoom;
-            dirty = true;
             return true;
         }
 

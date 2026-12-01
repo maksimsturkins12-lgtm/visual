@@ -33,6 +33,7 @@ public class Cosmetics {
 
     private static BufferBuilder b;
     private static Matrix4f m;
+    private static float ambient = 1; // освещённость места, где стоит игрок
 
     static int tint() {
         return TINT.v == 0 ? ClientEvents.accent() & 0xFFFFFF : TINTS[TINT.v];
@@ -40,15 +41,34 @@ public class Cosmetics {
 
     private static void v(double x, double y, double z, int rgb, float a) {
         b.vertex(m, (float) x, (float) y, (float) z)
-                .color(rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, (int) (Mth.clamp(a, 0, 1) * 255))
+                .color((int) ((rgb >> 16 & 255) * ambient), (int) ((rgb >> 8 & 255) * ambient), (int) ((rgb & 255) * ambient), (int) (Mth.clamp(a, 0, 1) * 255))
                 .endVertex();
     }
 
     private static void quad(double[] p, double[] q, double[] r, double[] s, int c1, int c2, float a) {
-        v(p[0], p[1], p[2], c1, a);
-        v(q[0], q[1], q[2], c1, a);
-        v(r[0], r[1], r[2], c2, a);
-        v(s[0], s[1], s[2], c2, a);
+        v4(p, c1, q, c1, r, c2, s, c2, a);
+    }
+
+    // свет по наклону поверхности: тени и блики
+    private static int shade(int rgb, double[] p, double[] q, double[] r, double[] s) {
+        double ax = r[0] - p[0], ay = r[1] - p[1], az = r[2] - p[2];
+        double bx = s[0] - q[0], by = s[1] - q[1], bz = s[2] - q[2];
+        double nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+        double len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (len < 1.0E-9) return rgb;
+        double light = Math.abs(nx * 0.35 + ny * 0.75 - nz * 0.56) / len;
+        int out = ClientEvents.mix(rgb, 0, (float) ((1 - light) * 0.34));
+        return ClientEvents.mix(out, 0xFFFFFF, (float) (Math.pow(light, 14) * 0.22));
+    }
+
+    private static void gem(double x, double y, double z, double r, int color) {
+        double[][] ring = {at(x + r, y, z), at(x, y, z + r), at(x - r, y, z), at(x, y, z - r)};
+        for (int i = 0; i < 4; i++) {
+            double[] a = ring[i], c = ring[(i + 1) % 4], up = at(x, y + r * 1.4, z), down = at(x, y - r * 1.4, z);
+            int light = ClientEvents.mix(color, 0xFFFFFF, i % 2 == 0 ? 0.55f : 0.15f);
+            quad(up, up, a, c, 0xFFFFFF, light, 1);
+            quad(down, down, a, c, ClientEvents.mix(color, 0, 0.45f), light, 1);
+        }
     }
 
     private static double[] at(double x, double y, double z) {
@@ -78,6 +98,7 @@ public class Cosmetics {
 
     private static int lit(int rgb, double angle) {
         double l = Math.cos(angle - 0.9);
+        if (l > 0.97) rgb = ClientEvents.mix(rgb, 0xFFFFFF, (float) ((l - 0.97) * 9));
         return l > 0 ? ClientEvents.mix(rgb, 0xFFFFFF, (float) (l * l * l * 0.35))
                 : ClientEvents.mix(rgb, 0, (float) (-l * 0.4));
     }
@@ -94,6 +115,10 @@ public class Cosmetics {
         float pitch = Mth.lerp(partial, p.xRotO, p.getXRot());
         double sneak = p.isCrouching() ? -0.2 : 0;
         PoseStack pose = e.getPoseStack();
+        float raw = p.level().getMaxLocalRawBrightness(p.blockPosition().above()) / 15f;
+        ambient = Extra.BRIGHT.v == 1 ? 1 : 0.35f + 0.65f * raw;
+        // огонь, неон и радуга светятся сами
+        if (WINGS.v == 4 || WINGS.v == 5 || WINGS.v == 7) ambient = Math.max(ambient, 0.9f);
 
         RenderSystem.enableDepthTest();
         RenderSystem.disableCull();
@@ -158,6 +183,9 @@ public class Cosmetics {
     private static void feather(int side, double flap, double u, double h, double angle, double len, double w,
                                 double depth, int base, int tip, float alpha) {
         double dx = Math.cos(angle), dy = Math.sin(angle);
+        float variation = (float) Math.abs(Math.sin(u * 91 + h * 47)) * 0.09f;
+        base = ClientEvents.mix(base, 0, variation);
+        tip = ClientEvents.mix(tip, 0, variation);
         double[] shape = {0.25, 0.85, 1, 0.95, 0.75, 0.45, 0.04};
         for (int i = 0; i < shape.length - 1; i++) {
             double t1 = i / 6.0, t2 = (i + 1) / 6.0;
@@ -170,11 +198,23 @@ public class Cosmetics {
                         wp(side, flap, u2 - dy * w2 * k, h2 + dx * w2 * k, depth), e2, wp(side, flap, u2, h2, depth), c2, alpha);
             }
         }
+        for (int i = 1; i < 9; i++) {
+            double t = i / 10.0, bu = u + dx * len * t, bh = h + dy * len * t, bw = w * (t < 0.6 ? 0.85 : 0.55);
+            int dark = ClientEvents.mix(ClientEvents.mix(base, tip, (float) t), 0, 0.22f);
+            for (int k = -1; k <= 1; k += 2) {
+                line(side, flap, bu, bh, bu + dx * len * 0.09 - dy * bw * k, bh + dy * len * 0.09 + dx * bw * k,
+                        w * 0.035, depth + 0.001, dark, dark, alpha * 0.8f);
+            }
+        }
         line(side, flap, u, h, u + dx * len * 0.85, h + dy * len * 0.85, w * 0.09, depth + 0.002,
                 ClientEvents.mix(base, 0xFFFFFF, 0.6f), tip, alpha);
     }
 
     private static void v4(double[] p, int cp, double[] q, int cq, double[] r, int cr, double[] s, int cs, float a) {
+        cp = shade(cp, p, q, r, s);
+        cq = shade(cq, p, q, r, s);
+        cr = shade(cr, p, q, r, s);
+        cs = shade(cs, p, q, r, s);
         v(p[0], p[1], p[2], cp, a);
         v(q[0], q[1], q[2], cq, a);
         v(r[0], r[1], r[2], cr, a);
@@ -312,7 +352,7 @@ public class Cosmetics {
     // плащ из сетки: складки, волны на ветру и рисунок
     private static void cape(Player p, float time, double sneak) {
         double move = Math.min(1, Math.hypot(p.getX() - p.xo, p.getZ() - p.zo) * 4);
-        int cols = 14, rows = 24;
+        int cols = 28, rows = 44;
         for (int i = 0; i < cols; i++) {
             for (int j = 0; j < rows; j++) {
                 v4(capePoint(i, j, cols, rows, time, sneak, move), capeColor(i, j, cols, rows, time),
@@ -321,13 +361,17 @@ public class Cosmetics {
                         capePoint(i, j + 1, cols, rows, time, sneak, move), capeColor(i, j + 1, cols, rows, time), 1);
             }
         }
-        box(-0.27, 1.38 + sneak, -0.18, 0.27, 1.43 + sneak, -0.13, 0xD8A828);
+        box(-0.27, 1.38 + sneak, -0.18, 0.27, 1.43 + sneak, -0.13, 0x8A6418);
+        for (int s = -1; s <= 1; s += 2) {
+            box(s * 0.2 - 0.045, 1.35 + sneak, -0.19, s * 0.2 + 0.045, 1.45 + sneak, -0.12, 0xE8B830);
+            gem(s * 0.2, 1.4 + sneak, -0.2, 0.028, tint());
+        }
     }
 
     private static double[] capePoint(int i, int j, int cols, int rows, float time, double sneak, double move) {
         double x = i / (double) cols - 0.5, t = j / (double) rows;
         double width = 0.5 + t * 0.22;
-        double fold = Math.sin(i * 1.35) * 0.022 * t;
+        double fold = Math.sin(x * 19) * 0.026 * Math.sqrt(t) + Math.sin(x * 41 + t * 4) * 0.007 * t;
         double wave = Math.sin(time * 0.18 - t * 6 + x * 2) * (0.025 + move * 0.06) * t;
         double y = 1.4 + sneak - t * (1.05 - move * 0.45);
         double z = -0.16 - t * (0.1 + move * 0.75) + fold + wave;
@@ -336,8 +380,10 @@ public class Cosmetics {
 
     private static int capeColor(int i, int j, int cols, int rows, float time) {
         float x = i / (float) cols, t = j / (float) rows;
-        float shade = (float) (0.5 - 0.5 * Math.sin(i * 1.35)) * 0.3f;
-        boolean border = i == 0 || i == cols || j == rows;
+        float shade = (float) (0.5 - 0.5 * Math.sin((x - 0.5) * 19)) * 0.28f;
+        // переплетение ткани и мягкая тень под плечами
+        shade += ((i + j) % 2) * 0.05f + Math.floorMod(i * 31 + j * 17, 7) * 0.008f + Math.max(0, 0.18f - t);
+        boolean border = i <= 1 || i >= cols - 1 || j >= rows - 1;
         int c;
         switch (BACK.v) {
             case 1 -> {
@@ -345,11 +391,11 @@ public class Cosmetics {
                 c = border ? 0xE8B830 : emblem < 0.55 ? 0xFFD850 : ClientEvents.mix(tint(), 0, t * 0.45f);
             }
             case 2 -> {
-                boolean star = Math.floorMod(i * 73 + j * 151, 23) == 0;
+                boolean star = Math.floorMod(i * 73 + j * 151, 61) == 0;
                 c = star ? 0xFFFFFF : ClientEvents.mix(0x070A28, 0x4A1E78, t + 0.2f * Mth.sin(time * 0.05f + x * 5));
             }
             case 3 -> {
-                float heat = t + 0.22f * Mth.sin(time * 0.25f + i * 1.9f) + 0.12f * Mth.sin(time * 0.4f - j * 0.8f);
+                float heat = t + 0.22f * Mth.sin(time * 0.25f + i * 0.95f) + 0.12f * Mth.sin(time * 0.4f - j * 0.45f);
                 c = heat < 0.5f ? 0x180404 : heat < 0.75f ? ClientEvents.mix(0x180404, 0xE03000, (heat - 0.5f) * 4)
                         : ClientEvents.mix(0xE03000, 0xFFE860, Math.min(1, (heat - 0.75f) * 4));
             }
@@ -407,7 +453,8 @@ public class Cosmetics {
                 for (int i = 0; i < 8; i++) {
                     double a = i * Math.PI / 4, x = Math.cos(a) * 0.27, z = Math.sin(a) * 0.27;
                     box(x - 0.035, top + 0.07, z - 0.035, x + 0.035, top + 0.17, z + 0.035, 0xFFD840);
-                    box(x - 0.02, top + 0.17, z - 0.02, x + 0.02, top + 0.21, z + 0.02, i % 2 == 0 ? 0xFF3355 : c);
+                    gem(x, top + 0.2, z, 0.022, i % 2 == 0 ? 0xFF3355 : c);
+                    gem(Math.cos(a + 0.39) * 0.285, top + 0.025, Math.sin(a + 0.39) * 0.285, 0.024, i % 2 == 0 ? 0x30D0FF : 0xFF3355);
                 }
             }
             case 3 -> {
@@ -415,12 +462,19 @@ public class Cosmetics {
                 band(top, 0.24, top + 0.36, 0.25, 0x15151A, 0x303038, 1);
                 band(top + 0.36, 0.25, top + 0.36, 0, 0x303038, 0x25252C, 1);
                 band(top + 0.04, 0.252, top + 0.11, 0.253, c, c, 1);
+                band(top - 0.012, 0.4, top + 0.012, 0.41, 0x08080A, 0x3A3A44, 1);
+                box(-0.045, top + 0.045, 0.245, 0.045, top + 0.105, 0.265, 0xE8B830);
             }
             case 4 -> {
                 band(top, 0, top, 0.46, c, ClientEvents.mix(c, 0, 0.3f), 1);
                 band(top, 0.26, top + 0.3, 0.14, c, ClientEvents.mix(c, 0, 0.2f), 1);
                 band(top + 0.3, 0.14, top + 0.58, 0, ClientEvents.mix(c, 0, 0.2f), c, 1);
                 band(top + 0.02, 0.27, top + 0.08, 0.246, 0xFFD840, 0xFFD840, 1);
+                for (int i = 0; i < 9; i++) {
+                    double a = i * 2.4, y = top + 0.12 + i * 0.045, r = 0.265 - i * 0.027;
+                    gem(Math.cos(a) * r, y, Math.sin(a) * r, 0.018, 0xFFE060);
+                }
+                gem(0, top + 0.62, 0, 0.035, 0xFFE060);
             }
             case 5 -> {
                 for (int s = -1; s <= 1; s += 2) {
@@ -440,12 +494,22 @@ public class Cosmetics {
             case 7 -> {
                 band(top - 0.05, 0.55, top + 0.25, 0, c, ClientEvents.mix(c, 0xFFFFFF, 0.5f), 0.85f);
                 band(top - 0.052, 0.56, top - 0.035, 0.52, 0xFFFFFF, 0xFFFFFF, 1);
+                for (int i = 0; i < 24; i++) {
+                    double a = i * Math.PI / 12, x = Math.cos(a), z = Math.sin(a);
+                    quad(at(x * 0.545, top - 0.045, z * 0.545), at(x * 0.55 - z * 0.006, top - 0.047, z * 0.55 + x * 0.006),
+                            at(-z * 0.003, top + 0.253, x * 0.003), at(0, top + 0.253, 0), 0x604018, 0x604018, 0.7f);
+                }
+                gem(0, top + 0.28, 0, 0.03, 0xFFD840);
             }
             case 8 -> {
                 band(top - 0.05, 0.28, top + 0.05, 0.28, 0xFFFFFF, 0xDDDDEE, 1);
                 band(top + 0.05, 0.26, top + 0.28, 0.12, 0xD01828, 0xE83040, 1);
                 band(top + 0.28, 0.12, top + 0.38, 0.03, 0xE83040, 0xD01828, 1);
-                box(-0.06, top + 0.33, -0.06, 0.06, top + 0.45, 0.06, 0xFFFFFF);
+                for (int i = 0; i < 40; i++) {
+                    double a = i * 2.4, h = 1 - 2 * (i + 0.5) / 40, r = Math.sqrt(1 - h * h) * 0.065;
+                    gem(Math.cos(a) * r, top + 0.39 + h * 0.065, Math.sin(a) * r, 0.022, 0xF8F8FF);
+                    gem(Math.cos(i * Math.PI / 20) * 0.285, top + (i % 2) * 0.03 - 0.015, Math.sin(i * Math.PI / 20) * 0.285, 0.028, 0xF4F4FC);
+                }
             }
             default -> {
             }

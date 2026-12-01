@@ -166,6 +166,10 @@ public class ClientEvents {
             Extra.save();
         }
 
+        String text() {
+            return getMessage().getString();
+        }
+
         @Override
         public void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partial) {
             // плавная подсветка при наведении
@@ -173,13 +177,34 @@ public class ClientEvents {
             int x = getX(), y = getY(), w = getWidth(), h = getHeight();
             int grow = Math.round(glow * 3);
             int rgb = accent() & 0xFFFFFF;
-            g.fill(x - grow, y, x + w + grow, y + h, 0xA0101018);
-            g.fill(x - grow, y, x + w + grow, y + h, ((int) (glow * 70) << 24) | rgb);
-            g.fill(x - grow, y, x - grow + 2, y + h, accent());
+            net.minecraft.client.gui.Font font = Minecraft.getInstance().font;
+            String text = text();
+            boolean selected = text.startsWith("> ");
+            if (selected) text = text.substring(2);
+            g.fill(x - grow, y, x + w + grow, y + h, selected ? 0xE0202436 : 0xC0161824);
+            g.fill(x - grow, y, x + w + grow, y + h, ((int) (glow * 55 + (selected ? 45 : 0)) << 24) | rgb);
+            g.fill(x - grow, y, x - grow + (selected ? 4 : 2), y + h, accent());
             int line = (int) ((w + grow * 2) * glow);
             g.fill(x + w / 2 - line / 2, y + h - 1, x + w / 2 + line / 2, y + h, accent());
-            g.drawCenteredString(Minecraft.getInstance().font, getMessage(), x + w / 2, y + 6,
-                    glow > 0.5f ? accent() : 0xFFFFFFFF);
+
+            int split = text.indexOf(": ");
+            if (split < 0) {
+                g.drawCenteredString(font, text, x + w / 2, y + 6, selected || glow > 0.5f ? accent() : 0xFFFFFFFF);
+                return;
+            }
+            // название слева, значение справа
+            String name = text.substring(0, split), value = text.substring(split + 2);
+            g.drawString(font, name, x + 8, y + 6, 0xFFFFFFFF);
+            if (value.equals("Вкл") || value.equals("Выкл")) {
+                boolean on = value.equals("Вкл");
+                int sx = x + w - 30;
+                g.fill(sx, y + 5, sx + 24, y + 15, on ? accent() : 0xFF3A3C4A);
+                g.fill(on ? sx + 15 : sx + 1, y + 6, on ? sx + 23 : sx + 9, y + 14, 0xFFFFFFFF);
+            } else {
+                int vw = font.width(value);
+                g.fill(x + w - vw - 14, y + 3, x + w - 4, y + h - 3, 0x80000000);
+                g.drawString(font, value, x + w - vw - 9, y + 6, accent());
+            }
         }
 
         @Override
@@ -287,10 +312,59 @@ public class ClientEvents {
                 g.flush();
                 blurScreen();
             }
-            g.fill(0, 0, width, height, 0x50000000);
+            g.fill(0, 0, width, height, 0x60000000);
             Extra.menuEffects(g, width, height);
-            g.drawCenteredString(font, "CRAZYVISUALS 6.0", width / 2, height / 2 - 104, accent());
+            int x1 = width / 2 - 170, x2 = width / 2 + 170, y1 = height / 2 - 122, y2 = height / 2 + 140;
+            g.fill(x1, y1, x2, y2, 0xC80C0E18);
+            g.fill(x1, y1, x2, y1 + 26, 0xE0141828);
+            g.fill(x1, y1 + 26, x2, y1 + 27, accent());
+            g.renderOutline(x1 - 1, y1 - 1, x2 - x1 + 2, y2 - y1 + 2, 0x90000000 | (accent() & 0xFFFFFF));
+            g.drawCenteredString(font, "CRAZYVISUALS 7.0", width / 2, y1 + 5, accent());
+            g.drawCenteredString(font, TITLES[tab], width / 2, y1 + 15, 0xFFB0B4C8);
+            g.fill(width / 2 - 68, y1 + 30, width / 2 - 67, y2 - 18, 0x40FFFFFF);
             super.render(g, mouseX, mouseY, partial);
+
+            // подсказка про то, на что наведена мышка
+            String hint = "Нажми на настройку, чтобы переключить";
+            for (var child : children()) {
+                if (child instanceof FancyButton button && button.isMouseOver(mouseX, mouseY)) {
+                    String name = button.text().replace("> ", "");
+                    int split = name.indexOf(": ");
+                    if (split >= 0) name = name.substring(0, split);
+                    hint = hint(name);
+                }
+            }
+            g.fill(x1, y2 - 16, x2, y2, 0xE0141828);
+            g.drawCenteredString(font, hint, width / 2, y2 - 12, 0xFFD0D4E8);
+        }
+
+        static final String[] TITLES = {"Эффект при ударе", "След за игроками и мобами", "Небо, время и свет",
+                "То, что видно на экране", "Вид самого меню", "Крылья, шляпы, плащи (смотри через F5)",
+                "Миникарта (большая карта - клавиша M)"};
+
+        private static String hint(String name) {
+            return switch (name) {
+                case "Удар" -> "Эффект, когда бьёшь моба или игрока";
+                case "След" -> "След при движении";
+                case "Мир" -> "Небо, время суток и яркость";
+                case "HUD" -> "Панели и клавиши на экране";
+                case "Меню" -> "Цвет, блюр и частицы этого меню";
+                case "Одежда" -> "Крылья, шляпы, плащи и ауры";
+                case "Карта" -> "Настройки миникарты";
+                case "Вид" -> "Как выглядит эффект";
+                case "След у" -> "Кто оставляет след";
+                case "Цвет" -> "Общий цвет эффектов и меню";
+                case "Fullbright" -> "Видно в темноте как днём";
+                case "Время" -> "Меняется только у тебя на экране";
+                case "Небо" -> "Своё небо в обычном мире";
+                case "Крылья" -> "Нажми F5, чтобы увидеть себя";
+                case "Плащ" -> "Рисунок плаща";
+                case "Носят" -> "На ком показывать аксессуары";
+                case "Блюр" -> "Размытие игры за меню";
+                case "Точки мобов" -> "Мобы и игроки на миникарте";
+                case "Закрыть" -> "Вернуться в игру, всё уже сохранено";
+                default -> "Нажми, чтобы переключить: " + name;
+            };
         }
 
         @Override
@@ -353,9 +427,9 @@ public class ClientEvents {
 
     static final Map<Integer, ArrayDeque<Point>> PATHS = new HashMap<>();
     static final List<Hit> EFFECTS = new ArrayList<>();
-    static final int[] TRAIL_LIVES = {10, 20, 35, 60}, HIT_LIVES = {8, 12, 22};
+    static final int[] TRAIL_LIVES = {10, 20, 35, 60}, HIT_LIVES = {10, 16, 28};
     static final float[] WIDTHS = {0.5f, 1f, 1.7f, 2.6f}, DETAILS = {0.5f, 1f, 2f, 3.5f};
-    static int TRAIL_LIFE = 20, HIT_LIFE = 12;
+    static int TRAIL_LIFE = 20, HIT_LIFE = 16;
     static float widthScale = 1;
     static int ticks;
     static Level lastLevel;
@@ -573,6 +647,49 @@ public class ClientEvents {
                 glowBeam(b, m, cam, from, from.add(d.scale(0.08 * fade)), 0.022, i % 2 == 0 ? base : 0xFFFFFF, fade);
             }
             ring(b, m, cam, h.pos.add(0, -0.5, 0), 0.2 + Math.sqrt(t) * 1.3, 0.025 * fade, base, fade * 0.7f);
+
+            // горячие искры по дугам: от белого к цвету, с хвостом и отскоком от земли
+            Random hot = new Random(h.seed ^ 913L);
+            for (int i = 0; i < (int) (24 * detail); i++) {
+                Vec3 d = randomDir(hot).scale(1 + hot.nextDouble() * 2.2);
+                Vec3 prev = null;
+                for (int k = 0; k < 5; k++) {
+                    double at = Math.max(0, t - k * 0.035);
+                    double y = d.y * at + 0.9 * at - 2.6 * at * at;
+                    if (y < -0.9) y = -0.9 + (-0.9 - y) * 0.35;
+                    Vec3 next = h.pos.add(d.x * at, y, d.z * at);
+                    if (prev != null) {
+                        int heat = t < 0.35f ? mix(0xFFFFFF, 0xFFD060, t * 2.8f) : mix(0xFFD060, base, (t - 0.35f) * 1.5f);
+                        glowBeam(b, m, cam, prev, next, 0.02 * (1 - k / 5.0), heat, fade * (1 - k / 6f));
+                    }
+                    prev = next;
+                }
+                if (i % 3 == 0) orb(b, m, cam, h.pos.add(d.x * t, Math.max(-0.9, d.y * t + 0.9 * t - 2.6 * t * t), d.z * t),
+                        0.07 * fade, base, fade);
+            }
+            // клубы светящейся дымки
+            for (int i = 0; i < 10; i++) {
+                Vec3 d = randomDir(hot).scale(0.2 + Math.sqrt(t) * 0.8);
+                orb(b, m, cam, h.pos.add(d).add(0, t * 0.4, 0), 0.2 + t * 0.45, mix(base, 0x302040, t), fade * 0.22f);
+            }
+            // мягкая ударная волна лицом к камере
+            Vec3 camDir = h.pos.subtract(cam).normalize();
+            Vec3 sideAxis = camDir.cross(new Vec3(0, 1, 0.001)).normalize();
+            Vec3 upAxis = sideAxis.cross(camDir).normalize();
+            double wave = 0.15 + (1 - fade * fade * fade) * 1.5;
+            Vec3 last = h.pos.add(sideAxis.scale(wave));
+            for (int i = 1; i <= 40; i++) {
+                double a = i * Math.PI / 20;
+                Vec3 next = h.pos.add(sideAxis.scale(Math.cos(a) * wave)).add(upAxis.scale(Math.sin(a) * wave));
+                beam(b, m, cam, last, next, 0.28 * fade, mix(base, 0xFFFFFF, fade), fade * fade * 0.7f);
+                last = next;
+            }
+            // лучи вспышки
+            if (t < 0.25f) {
+                float power = 1 - t * 4;
+                glowBeam(b, m, cam, h.pos.subtract(sideAxis.scale(1.8 * power)), h.pos.add(sideAxis.scale(1.8 * power)), 0.05 * power, base, power);
+                glowBeam(b, m, cam, h.pos.subtract(upAxis.scale(1.1 * power)), h.pos.add(upAxis.scale(1.1 * power)), 0.04 * power, base, power);
+            }
 
             if (h.type == 6) {
                 for (int k = 0; k < 14; k++) {
@@ -851,6 +968,6 @@ public class ClientEvents {
     @SubscribeEvent
     public static void title(ScreenEvent.Render.Post e) {
         if (!(e.getScreen() instanceof TitleScreen)) return;
-        e.getGuiGraphics().drawString(Minecraft.getInstance().font, "CrazyVisuals 6.0", 4, 4, accent());
+        e.getGuiGraphics().drawString(Minecraft.getInstance().font, "CrazyVisuals 7.0", 4, 4, accent());
     }
 }
