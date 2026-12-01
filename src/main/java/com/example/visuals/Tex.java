@@ -1,5 +1,6 @@
 package com.example.visuals;
 
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
 import net.minecraft.client.renderer.GameRenderer;
@@ -18,8 +19,9 @@ public class Tex {
     }
 
     static final ResourceLocation GLOW = of("fx/glow"), SPARK = of("fx/spark"), SMOKE = of("fx/smoke"),
-            RING = of("fx/ring"), SLASH = of("fx/slash"), CIRCLE = of("fx/circle");
-    private static final ResourceLocation[] ALL = {SMOKE, GLOW, RING, SLASH, SPARK, CIRCLE};
+            RING = of("fx/ring"), SLASH = of("fx/slash"), CIRCLE = of("fx/circle"), PETAL = of("fx/petal"),
+            HEART = of("fx/heart"), SNOW = of("fx/snow"), FEATHER = of("wing/feather");
+    private static final ResourceLocation[] ALL = {PETAL, HEART, FEATHER, SMOKE, GLOW, RING, SLASH, SPARK, CIRCLE, SNOW};
 
     static class Sprite {
         ResourceLocation texture;
@@ -69,6 +71,9 @@ public class Tex {
         BufferBuilder b = tess.getBuilder();
         for (ResourceLocation texture : ALL) {
             RenderSystem.setShaderTexture(0, texture);
+            // лепестки, сердца и перья непрозрачные, остальное светится
+            if (texture == PETAL || texture == HEART || texture == FEATHER) RenderSystem.defaultBlendFunc();
+            else RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
             b.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR_TEX);
             for (Sprite s : QUEUE) {
                 if (!s.texture.equals(texture)) continue;

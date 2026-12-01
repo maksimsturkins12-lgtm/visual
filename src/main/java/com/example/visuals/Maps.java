@@ -2,6 +2,13 @@ package com.example.visuals;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.Tesselator;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.util.Mth;
+import org.joml.Matrix4f;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.BiomeColors;
@@ -41,6 +48,8 @@ public class Maps {
     static final Extra.Opt MOBS = new Extra.Opt("mapMobs", "Точки мобов", 1, "Выкл", "Вкл");
     static final Extra.Opt SHAPE = new Extra.Opt("mapShape", "Форма", 0, "Круглая", "Квадратная");
 
+    static final Extra.Opt RES = new Extra.Opt("mapRes", "Чёткость карты", 1, "Обычная", "Высокая", "Ультра");
+
     static final KeyMapping OPEN = new KeyMapping("CrazyVisuals map",
             InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_M, "CrazyVisuals");
 
@@ -64,6 +73,60 @@ public class Maps {
     private static int ticks, cursor;
     private static Canvas mini;
 
+    private static double resolution() {
+        return new double[]{1, 1.5, 2}[RES.v];
+    }
+
+    private static int miniCanvas() {
+        return (int) (256 * resolution());
+    }
+
+    private static int miniView() {
+        return (int) (192 * resolution());
+    }
+    private static double paintedX, paintedZ, paintedPer;
+
+    private static double blocksPerPixel() {
+        // чем выше чёткость, тем меньше блоков приходится на один пиксель
+        return new double[]{0.25, 0.5, 1}[ZOOM.v] / resolution();
+    }
+
+    // круглый или квадратный вырез из картинки, плавно сдвинутый за игроком
+    private static void drawMini(GuiGraphics g, int x, int y, int size, double playerX, double playerZ, boolean round) {
+        g.flush();
+        float u = (float) (0.5 + (playerX - paintedX) / (mini.size * paintedPer));
+        float v = (float) (0.5 + (playerZ - paintedZ) / (mini.size * paintedPer));
+        float uvHalf = 192 / 2f / 256;
+        float half = size / 2f, cx = x + half, cy = y + half;
+        RenderSystem.setShader(GameRenderer::getPositionTexShader);
+        RenderSystem.setShaderTexture(0, mini.id);
+        RenderSystem.setShaderColor(1, 1, 1, 1);
+        Matrix4f matrix = g.pose().last().pose();
+        Tesselator tess = Tesselator.getInstance();
+        BufferBuilder b = tess.getBuilder();
+        b.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
+        if (round) {
+            for (int i = 0; i < 96; i++) {
+                double a = i * Math.PI / 48, c = (i + 1) * Math.PI / 48;
+                corner(b, matrix, cx, cy, half, u, v, uvHalf, 0, 0);
+                corner(b, matrix, cx, cy, half, u, v, uvHalf, (float) Math.cos(c), (float) Math.sin(c));
+                corner(b, matrix, cx, cy, half, u, v, uvHalf, (float) Math.cos(a), (float) Math.sin(a));
+                corner(b, matrix, cx, cy, half, u, v, uvHalf, 0, 0);
+            }
+        } else {
+            corner(b, matrix, cx, cy, half, u, v, uvHalf, -1, -1);
+            corner(b, matrix, cx, cy, half, u, v, uvHalf, -1, 1);
+            corner(b, matrix, cx, cy, half, u, v, uvHalf, 1, 1);
+            corner(b, matrix, cx, cy, half, u, v, uvHalf, 1, -1);
+        }
+        tess.end();
+    }
+
+    private static void corner(BufferBuilder b, Matrix4f m, float cx, float cy, float half, float u, float v,
+                               float uvHalf, float dx, float dy) {
+        b.vertex(m, cx + dx * half, cy + dy * half, 0).uv(u + dx * uvHalf, v + dy * uvHalf).endVertex();
+    }
+
     private static long key(int x, int z) {
         return (long) x << 32 | (z & 0xFFFFFFFFL);
     }
@@ -82,35 +145,44 @@ public class Maps {
         void paint(double centerX, double centerZ, double blocksPerPixel, boolean round) {
             NativeImage img = texture.getPixels();
             if (img == null) return;
+            cachedHeights = null;
             double half = size / 2.0;
+            long last = Long.MIN_VALUE;
+            int[] data = null;
+            BlockState[] states = null;
+            BlockState lastState = null;
+            float[] detail = null;
             for (int px = 0; px < size; px++) {
+                double wx = centerX + (px - half) * blocksPerPixel;
+                int x = (int) Math.floor(wx);
                 for (int pz = 0; pz < size; pz++) {
-                    if (round && Math.hypot(px + 0.5 - half, pz + 0.5 - half) > half) {
-                        img.setPixelRGBA(px, pz, 0);
-                        continue;
+                    double wz = centerZ + (pz - half) * blocksPerPixel;
+                    int z = (int) Math.floor(wz);
+                    long k = key(x >> 4, z >> 4);
+                    if (k != last) {
+                        last = k;
+                        data = CHUNKS.get(k);
+                        states = STATES.get(k);
                     }
-                    int x = (int) Math.floor(centerX + (px - half) * blocksPerPixel);
-                    int z = (int) Math.floor(centerZ + (pz - half) * blocksPerPixel);
-                    int[] data = CHUNKS.get(key(x >> 4, z >> 4));
-                    int rgb = 0x101018;
-                    if (data != null) {
-                        rgb = data[(z & 15) * 16 + (x & 15)];
+                    int rgb;
+                    if (data == null) {
+                        // неизведанное: тёмная клетка
+                        rgb = ((x >> 4) + (z >> 4) & 1) == 0 ? 0x12141C : 0x161822;
+                    } else {
+                        int index = (z & 15) * 16 + (x & 15);
+                        rgb = data[index];
                         // вблизи видны пиксели настоящих текстур блоков
-                        BlockState[] states = STATES.get(key(x >> 4, z >> 4));
-                        if (blocksPerPixel < 0.75 && states != null) {
-                            float[] detail = DETAIL.get(states[(z & 15) * 16 + (x & 15)]);
+                        if (blocksPerPixel < 0.6 && states != null) {
+                            if (states[index] != lastState) {
+                                lastState = states[index];
+                                detail = DETAIL.get(lastState);
+                            }
                             if (detail != null) {
-                                double wx = centerX + (px - half) * blocksPerPixel, wz = centerZ + (pz - half) * blocksPerPixel;
-                                float f = detail[(int) ((wz - Math.floor(wz)) * 16) * 16 + (int) ((wx - Math.floor(wx)) * 16)];
-                                rgb = f > 1 ? ClientEvents.mix(rgb, 0xFFFFFF, Math.min(0.5f, f - 1))
-                                        : ClientEvents.mix(rgb, 0, Math.min(0.6f, 1 - f));
+                                float f = detail[(int) ((wz - z) * 16) * 16 + (int) ((wx - x) * 16)];
+                                rgb = scale(rgb, 1 + (f - 1) * 0.85f);
                             }
                         }
-                        // свет с северо-запада по перепаду высот
-                        int h = height(x, z, 0);
-                        int slope = (h - height(x - 1, z, h)) + (h - height(x, z - 1, h));
-                        if (slope > 0) rgb = ClientEvents.mix(rgb, 0xFFFFE0, Math.min(0.3f, slope * 0.09f));
-                        else if (slope < 0) rgb = ClientEvents.mix(rgb, 0x000018, Math.min(0.45f, -slope * 0.12f));
+                        rgb = relief(rgb, x, z);
                     }
                     // NativeImage хранит цвет как ABGR
                     img.setPixelRGBA(px, pz, 0xFF000000 | (rgb & 255) << 16 | (rgb & 0xFF00) | (rgb >> 16 & 255));
@@ -120,8 +192,44 @@ public class Maps {
         }
     }
 
+    private static int scale(int rgb, float f) {
+        int r = Mth.clamp((int) ((rgb >> 16 & 255) * f), 0, 255);
+        int g = Mth.clamp((int) ((rgb >> 8 & 255) * f), 0, 255);
+        int b = Mth.clamp((int) ((rgb & 255) * f), 0, 255);
+        return r << 16 | g << 8 | b;
+    }
+
+    // объём: свет с северо-запада, длинные тени от гор и высота над морем
+    private static int relief(int rgb, int x, int z) {
+        int h = height(x, z, 0);
+        int slope = (h - height(x - 1, z, h)) + (h - height(x, z - 1, h));
+        float light = 1 + Mth.clamp(slope * 0.085f, -0.34f, 0.28f);
+        int shadow = height(x - 3, z - 3, h) - h;
+        if (shadow > 3) light *= 1 - Math.min(0.22f, shadow * 0.018f);
+        light *= 1 + Mth.clamp((h - 70) * 0.0022f, -0.14f, 0.18f);
+        return scale(rgb, light);
+    }
+
+    // сочнее цвета: чуть больше насыщенности и контраста
+    private static int vivid(int rgb) {
+        int r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
+        float grey = r * 0.3f + g * 0.59f + b * 0.11f;
+        int nr = Mth.clamp((int) ((grey + (r - grey) * 1.22f - 110) * 1.07f + 114), 0, 255);
+        int ng = Mth.clamp((int) ((grey + (g - grey) * 1.22f - 110) * 1.07f + 114), 0, 255);
+        int nb = Mth.clamp((int) ((grey + (b - grey) * 1.22f - 110) * 1.07f + 114), 0, 255);
+        return nr << 16 | ng << 8 | nb;
+    }
+
+    private static long cachedKey;
+    private static int[] cachedHeights;
+
     private static int height(int x, int z, int fallback) {
-        int[] data = HEIGHTS.get(key(x >> 4, z >> 4));
+        long k = key(x >> 4, z >> 4);
+        if (k != cachedKey || cachedHeights == null) {
+            cachedKey = k;
+            cachedHeights = HEIGHTS.get(k);
+        }
+        int[] data = cachedHeights;
         return data == null ? fallback : data[(z & 15) * 16 + (x & 15)];
     }
 
@@ -198,7 +306,7 @@ public class Maps {
                 }
                 heights[z * 16 + x] = top;
                 states[z * 16 + x] = state;
-                data[z * 16 + x] = rgb;
+                data[z * 16 + x] = vivid(rgb);
             }
         }
         HEIGHTS.put(key(cx, cz), heights);
@@ -225,26 +333,61 @@ public class Maps {
         // понемногу за тик, чтобы не было лагов
         int radius = 8, side = radius * 2 + 1;
         int px = mc.player.chunkPosition().x, pz = mc.player.chunkPosition().z;
-        for (int i = 0; i < 6; i++) {
-            cursor = (cursor + 1) % (side * side);
-            scan(mc.level, px + cursor % side - radius, pz + cursor / side - radius, mc.player.getBlockY());
+        int missing = Tools.pick(3, 5, 8);
+        for (int ring = 0; ring <= radius && missing > 0; ring++) {
+            for (int dx = -ring; dx <= ring && missing > 0; dx++) {
+                for (int dz = -ring; dz <= ring && missing > 0; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != ring || CHUNKS.containsKey(key(px + dx, pz + dz))
+                            || !mc.level.getChunkSource().hasChunk(px + dx, pz + dz)) continue;
+                    scan(mc.level, px + dx, pz + dz, mc.player.getBlockY());
+                    missing--;
+                }
+            }
         }
-        if (MINI.v == 1 && ++ticks % 5 == 0) {
-            if (mini == null) mini = new Canvas("crazyvisuals_mini", 192);
-            mini.paint(mc.player.getX(), mc.player.getZ(), new double[]{0.25, 0.5, 1}[ZOOM.v], SHAPE.v == 0);
+        cursor = (cursor + 1) % (side * side);
+        scan(mc.level, px + cursor % side - radius, pz + cursor / side - radius, mc.player.getBlockY());
+        if (MINI.v == 1) {
+            double per = blocksPerPixel();
+            if (mini != null && mini.size != miniCanvas()) {
+                mc.getTextureManager().release(mini.id);
+                mini = null;
+            }
+            // перерисовываем, когда ушли далеко от центра картинки, или раз в пару секунд
+            boolean moved = mini == null || paintedPer != per
+                    || Math.max(Math.abs(mc.player.getX() - paintedX), Math.abs(mc.player.getZ() - paintedZ)) > per * miniCanvas() * 0.07;
+            if (++ticks % Tools.pick(40, 30, 20) == 0 || moved) {
+                if (mini == null) mini = new Canvas("crazyvisuals_mini", miniCanvas());
+                // центр по сетке пикселей; картинка с запасом по краям, сдвигаем её каждый кадр
+                paintedX = Math.round(mc.player.getX() / per) * per;
+                paintedZ = Math.round(mc.player.getZ() / per) * per;
+                paintedPer = per;
+                mini.paint(paintedX, paintedZ, per, false);
+                mini.texture.setFilter(true, false);
+            }
         }
     }
 
-    private static void arrow(GuiGraphics g, int x, int y, float yaw) {
-        double a = Math.toRadians(yaw);
-        double dx = -Math.sin(a), dz = Math.cos(a);
-        for (int i = -3; i <= 5; i++) {
-            int w = Math.max(0, (5 - i) / 2);
-            for (int s = -w; s <= w; s++) {
-                int px = x + (int) Math.round(dx * i - dz * s), py = y + (int) Math.round(dz * i + dx * s);
-                g.fill(px, py, px + 1, py + 1, 0xFFFFFFFF);
+    // стрелка игрока: гладкий треугольник с тёмной обводкой
+    private static void arrow(GuiGraphics g, double x, double y, float yaw) {
+        g.pose().pushPose();
+        g.pose().translate(x, y, 0);
+        g.pose().mulPose(com.mojang.math.Axis.ZP.rotationDegrees(yaw + 180));
+        g.pose().scale(0.5f, 0.5f, 1);
+        for (int pass = 0; pass < 2; pass++) {
+            int grow = pass == 0 ? 2 : 0;
+            int color = pass == 0 ? 0xFF101014 : 0xFFFFFFFF;
+            for (int row = -10; row <= 8; row++) {
+                int wide = (row + 10) / 2;
+                int notch = Math.max(0, row - 3);
+                if (notch == 0) {
+                    g.fill(-wide - grow, row - grow, wide + 1 + grow, row + 1 + grow, color);
+                } else {
+                    g.fill(-wide - grow, row - grow, -notch + 1 + grow, row + 1 + grow, color);
+                    g.fill(notch - grow, row - grow, wide + 1 + grow, row + 1 + grow, color);
+                }
             }
         }
+        g.pose().popPose();
     }
 
     @SubscribeEvent
@@ -253,24 +396,26 @@ public class Maps {
         if (!ClientEvents.enabled || MINI.v == 0 || mini == null || mc.player == null
                 || mc.options.hideGui || mc.options.renderDebug) return;
         GuiGraphics g = e.getGuiGraphics();
-        int size = new int[]{64, 90, 120}[SIZE.v];
+        int size = new int[]{72, 104, 140}[SIZE.v];
         int x = g.guiWidth() - size - 12, y = 12;
         int accent = ClientEvents.accent();
         boolean round = SHAPE.v == 0;
         double cx = x + size / 2.0, cy = y + size / 2.0;
         RenderSystem.enableBlend();
-        g.blit(mini.id, x, y, size, size, 0, 0, mini.size, mini.size, mini.size, mini.size);
+        double playerX = Mth.lerp(e.getPartialTick(), mc.player.xo, mc.player.getX());
+        double playerZ = Mth.lerp(e.getPartialTick(), mc.player.zo, mc.player.getZ());
+        drawMini(g, x, y, size, playerX, playerZ, round);
         // золотая рамка из текстуры
         int frame = Math.round(size / 0.89f), off = (frame - size) / 2;
         RenderSystem.enableBlend();
         g.blit(round ? FRAME_ROUND : FRAME_SQUARE, x - off, y - off, frame, frame, 0, 0, 512, 512, 512, 512);
-        double scale = size / (mini.size * new double[]{0.25, 0.5, 1}[ZOOM.v]);
+        double scale = size / (mini.size * 0.75 * paintedPer);
         if (MOBS.v == 1) {
             for (Entity en : mc.level.entitiesForRendering()) {
                 if (en == mc.player || !(en instanceof LivingEntity) || en.isInvisible()) continue;
                 if (en instanceof Player other && other.isCrouching()) continue;
-                int px = x + size / 2 + (int) ((en.getX() - mc.player.getX()) * scale);
-                int py = y + size / 2 + (int) ((en.getZ() - mc.player.getZ()) * scale);
+                int px = x + size / 2 + (int) Math.round((Mth.lerp(e.getPartialTick(), en.xo, en.getX()) - playerX) * scale);
+                int py = y + size / 2 + (int) Math.round((Mth.lerp(e.getPartialTick(), en.zo, en.getZ()) - playerZ) * scale);
                 if (px < x || py < y || px > x + size - 2 || py > y + size - 2) continue;
                 if (round && Math.hypot(px - cx, py - cy) > size / 2.0 - 3) continue;
                 int c = en instanceof Player ? 0xFFFFFFFF : en instanceof Enemy ? 0xFFFF3333 : 0xFF55FF55;
@@ -286,7 +431,7 @@ public class Maps {
     // ---------- большая карта ----------
     static class WorldMap extends Screen {
         private static Canvas canvas;
-        private double centerX, centerZ, zoom = 2;
+        private double centerX, centerZ, zoom = 3;
         private boolean dirty = true;
         private double paintedX, paintedZ, paintedZoom;
         private long paintedAt;
@@ -300,13 +445,18 @@ public class Maps {
 
         @Override
         public void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
-            if (canvas == null) canvas = new Canvas("crazyvisuals_world", 768);
+            int wanted = new int[]{512, 768, 1024}[RES.v];
+            if (canvas == null || canvas.size != wanted) {
+                if (canvas != null) Minecraft.getInstance().getTextureManager().release(canvas.id);
+                canvas = new Canvas("crazyvisuals_world", wanted);
+                dirty = true;
+            }
             // картинка больше экрана: при перетаскивании она сдвигается, а не перерисовывается
-            int size = Math.max(width, height) * 2;
+            int size = Math.max(width, height) * 3 / 2;
             double screenPerBlock = zoom;
-            double margin = size / 5.0;
+            double margin = size / 8.0;
             long now = System.currentTimeMillis();
-            if (dirty || paintedZoom != zoom || now - paintedAt > 2000
+            if (dirty || paintedZoom != zoom || now - paintedAt > 6000
                     || Math.abs(centerX - paintedX) * zoom > margin || Math.abs(centerZ - paintedZ) * zoom > margin) {
                 double perPixel = size / zoom / canvas.size;
                 // центр по сетке пикселей, чтобы картинка не рябила
@@ -324,14 +474,42 @@ public class Maps {
             g.blit(canvas.id, 0, 0, size, size, 0, 0, canvas.size, canvas.size, canvas.size, canvas.size);
             g.pose().popPose();
             Minecraft mc = Minecraft.getInstance();
-            int px = width / 2 + (int) ((mc.player.getX() - centerX) * screenPerBlock);
-            int py = height / 2 + (int) ((mc.player.getZ() - centerZ) * screenPerBlock);
-            arrow(g, px, py, mc.player.getYRot());
+            if (MOBS.v == 1) {
+                for (Entity en : mc.level.entitiesForRendering()) {
+                    if (en == mc.player || !(en instanceof LivingEntity) || en.isInvisible()) continue;
+                    if (en instanceof Player other && other.isCrouching()) continue;
+                    int ex = width / 2 + (int) ((en.getX() - centerX) * screenPerBlock);
+                    int ey = height / 2 + (int) ((en.getZ() - centerZ) * screenPerBlock);
+                    int c = en instanceof Player ? 0xFFFFFFFF : en instanceof Enemy ? 0xFFFF3333 : 0xFF55FF55;
+                    g.fill(ex - 2, ey - 2, ex + 3, ey + 3, 0xFF101014);
+                    g.fill(ex - 1, ey - 1, ex + 2, ey + 2, c);
+                }
+            }
+            arrow(g, width / 2.0 + (mc.player.getX() - centerX) * screenPerBlock,
+                    height / 2.0 + (mc.player.getZ() - centerZ) * screenPerBlock, mc.player.getYRot());
+
+            int accent = ClientEvents.accent();
             int mx = (int) Math.floor(centerX + (mouseX - width / 2) / screenPerBlock);
             int mz = (int) Math.floor(centerZ + (mouseY - height / 2) / screenPerBlock);
-            g.fill(0, 0, width, 26, 0xB0000000);
-            g.drawCenteredString(font, "Карта  |  X: " + mx + "  Z: " + mz, width / 2, 4, ClientEvents.accent());
+            g.fill(0, 0, width, 26, 0xD00C0E18);
+            g.fill(0, 26, width, 27, accent);
+            g.drawCenteredString(font, "Карта  |  X: " + mx + "  Z: " + mz, width / 2, 4, accent);
             g.drawCenteredString(font, "Тяни мышкой - двигать, колесо - масштаб, пробел - к себе", width / 2, 15, 0xFFAAAAAA);
+            g.renderOutline(1, 28, width - 2, height - 29, 0xFFC8A858);
+            // линейка масштаба
+            int blocks = zoom >= 8 ? 8 : zoom >= 3 ? 16 : zoom >= 1.2 ? 32 : 128;
+            int bar = (int) (blocks * zoom);
+            g.fill(8, height - 24, 16 + bar, height - 6, 0xC00C0E18);
+            g.fill(12, height - 11, 12 + bar, height - 9, 0xFFFFFFFF);
+            g.fill(12, height - 14, 13, height - 9, 0xFFFFFFFF);
+            g.fill(11 + bar, height - 14, 12 + bar, height - 9, 0xFFFFFFFF);
+            g.drawString(font, blocks + " блоков", 12, height - 22, 0xFFFFFFFF);
+            // компас
+            g.fill(width - 40, 32, width - 8, 64, 0xC00C0E18);
+            g.drawCenteredString(font, "С", width - 24, 35, 0xFFFF5555);
+            g.drawCenteredString(font, "Ю", width - 24, 54, 0xFFFFFFFF);
+            g.drawCenteredString(font, "З", width - 34, 45, 0xFFFFFFFF);
+            g.drawCenteredString(font, "В", width - 14, 45, 0xFFFFFFFF);
         }
 
         @Override
@@ -343,7 +521,7 @@ public class Maps {
 
         @Override
         public boolean mouseScrolled(double x, double y, double delta) {
-            zoom = Math.max(0.5, Math.min(8, delta > 0 ? zoom * 1.25 : zoom / 1.25));
+            zoom = Math.max(0.5, Math.min(16, delta > 0 ? zoom * 1.25 : zoom / 1.25));
             dirty = true;
             return true;
         }

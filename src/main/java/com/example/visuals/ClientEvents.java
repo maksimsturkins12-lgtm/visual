@@ -62,9 +62,11 @@ public class ClientEvents {
             "Красный", "Оранжевый", "Синий", "Белый", "Мятный", "Радужный"};
     static final int[] COLORS = {0xFF55FFFF, 0xFFFF66CC, 0xFF55FF77, 0xFFFFDD44, 0xFFAA66FF,
             0xFFFF4455, 0xFFFF9933, 0xFF4477FF, 0xFFFFFFFF, 0xFF99FFD0, 0};
-    static final String[] TRAIL_NAMES = {"Выкл", "Неон-лента", "Спираль", "Кольца", "Звёзды", "Радуга", "Пламя", "Электро", "Бабочки"};
+    static final String[] TRAIL_NAMES = {"Выкл", "Неон-лента", "Спираль", "Кольца", "Звёзды", "Радуга", "Пламя", "Электро", "Бабочки",
+            "Сакура", "Галактика", "Сердца", "Снежинки", "Перья", "Кометы"};
     static final String[] OWNER_NAMES = {"Все", "Только я", "Только другие"};
-    static final String[] HIT_NAMES = {"Выкл", "Взрыв искр", "Ударная волна", "Молния", "Разрез", "Звездопад", "Супернова", "Вихрь", "Кристаллы"};
+    static final String[] HIT_NAMES = {"Выкл", "Взрыв искр", "Ударная волна", "Молния", "Разрез", "Звездопад", "Супернова", "Вихрь", "Кристаллы",
+            "Сакура", "Сердца", "Ледяной взрыв", "Чёрная дыра", "Огненный взрыв", "Фейерверк"};
     static final String[] SKY_NAMES = {"Обычное", "Закат", "Космос", "Розовое", "Аврора", "Кровавое"};
     // верх неба, горизонт
     static final int[][] SKIES = {null, {0x2B2F77, 0xFF8844}, {0x02020A, 0x1A1040},
@@ -272,6 +274,7 @@ public class ClientEvents {
             } else if (tab == 6) {
                 option(Maps.MINI);
                 option(Maps.SHAPE);
+                option(Maps.RES);
                 option(Maps.SIZE);
                 option(Maps.ZOOM);
                 option(Maps.MOBS);
@@ -319,13 +322,13 @@ public class ClientEvents {
             g.fill(x1, y1, x2, y1 + 26, 0xE0141828);
             g.fill(x1, y1 + 26, x2, y1 + 27, accent());
             g.renderOutline(x1 - 1, y1 - 1, x2 - x1 + 2, y2 - y1 + 2, 0x90000000 | (accent() & 0xFFFFFF));
-            g.drawCenteredString(font, "CRAZYVISUALS 8.0", width / 2, y1 + 5, accent());
+            g.drawCenteredString(font, "CRAZYVISUALS 12.0", width / 2, y1 + 5, accent());
             g.drawCenteredString(font, TITLES[tab], width / 2, y1 + 15, 0xFFB0B4C8);
             g.fill(width / 2 - 68, y1 + 30, width / 2 - 67, y2 - 18, 0x40FFFFFF);
             super.render(g, mouseX, mouseY, partial);
 
             // подсказка про то, на что наведена мышка
-            String hint = "Нажми на настройку, чтобы переключить";
+            String hint = "Клавиша \\ открывает второе меню";
             for (var child : children()) {
                 if (child instanceof FancyButton button && button.isMouseOver(mouseX, mouseY)) {
                     String name = button.text().replace("> ", "");
@@ -365,6 +368,16 @@ public class ClientEvents {
                 case "Закрыть" -> "Вернуться в игру, всё уже сохранено";
                 default -> "Нажми, чтобы переключить: " + name;
             };
+        }
+
+        // из главного меню клавиша \ открывает второе
+        @Override
+        public boolean keyPressed(int key, int scan, int modifiers) {
+            if (Tools.MENU2.matches(key, scan)) {
+                Minecraft.getInstance().setScreen(new Tools.SecondMenu());
+                return true;
+            }
+            return super.keyPressed(key, scan, modifiers);
         }
 
         @Override
@@ -464,8 +477,10 @@ public class ClientEvents {
         if (time != 0) mc.level.setDayTime(TIMES[time]);
 
         if (trail == 0) return;
+        int range = Tools.pick(12, 20, 32), others = Tools.pick(3, 8, 40);
         for (Entity en : mc.level.entitiesForRendering()) {
-            if (!(en instanceof LivingEntity) || en.isInvisible() || en.distanceToSqr(p) > 32 * 32) continue;
+            if (!(en instanceof LivingEntity) || en.isInvisible() || en.distanceToSqr(p) > range * range) continue;
+            if (en != p && !PATHS.containsKey(en.getId()) && PATHS.size() >= others) continue;
             if (owner == 1 && en != p || owner == 2 && en == p) continue;
             double dx = en.getX() - en.xo, dy = en.getY() - en.yo, dz = en.getZ() - en.zo;
             if (dx * dx + dy * dy + dz * dz < 0.002) continue;
@@ -529,6 +544,7 @@ public class ClientEvents {
     }
 
     static void drawEffects(Matrix4f m, Vec3 cam, float partial) {
+        if (PATHS.isEmpty() && EFFECTS.isEmpty()) return;
         int base = accent() & 0xFFFFFF;
         float now = ticks + partial;
         startDraw(true);
@@ -544,6 +560,11 @@ public class ClientEvents {
             for (Point pt : path) {
                 float fade = Mth.clamp(1 - (now - pt.born) / TRAIL_LIFE, 0, 1);
                 i++;
+                if (trail >= 9) {
+                    Fancy.trail(trail, pt, fade, now, base);
+                    prev = pt;
+                    continue;
+                }
                 if (prev != null && prev.pos.distanceToSqr(pt.pos) < 9) {
                     if (trail == 1) {
                         glowBeam(b, m, cam, prev.pos, pt.pos, 0.18 * fade, base, fade);
@@ -601,8 +622,8 @@ public class ClientEvents {
                 }
                 if (prev != null && prev.pos.distanceToSqr(pt.pos) < 9) {
                     // мягкая дымка вдоль следа
-                    orb(b, m, cam, prev.pos.add(pt.pos).scale(0.5), 0.15 + 0.2 * fade, base, fade * 0.18f);
-                    orb(b, m, cam, pt.pos, 0.12 + 0.18 * fade, base, fade * 0.18f);
+                    if (Tools.QUALITY.v > 0) orb(b, m, cam, prev.pos.add(pt.pos).scale(0.5), 0.15 + 0.2 * fade, base, fade * 0.18f);
+                    if (Tools.QUALITY.v > 1) orb(b, m, cam, pt.pos, 0.12 + 0.18 * fade, base, fade * 0.18f);
                 }
                 if (prev != null && prev.pos.distanceToSqr(pt.pos) < 9) {
                     int age = ticks - pt.born;
@@ -621,7 +642,7 @@ public class ClientEvents {
                 }
                 // мелкая пыльца вокруг любого следа
                 Random dust = new Random(pt.born * 7919L);
-                for (int k = 0; k < 4; k++) {
+                for (int k = 0; k < Tools.pick(0, 2, 4); k++) {
                     Vec3 at = pt.pos.add(randomDir(dust).scale(0.2 + (1 - fade) * 0.7));
                     star(b, m, cam, at, 0.025 * fade, k % 2 == 0 ? base : 0xFFFFFF, fade * 0.8f);
                 }
@@ -630,11 +651,15 @@ public class ClientEvents {
         }
 
         widthScale = WIDTHS[Extra.HIT_SIZE.v];
-        float detail = DETAILS[Extra.HIT_COUNT.v];
+        float detail = DETAILS[Extra.HIT_COUNT.v] * Tools.pick(35, 70, 100) / 100f;
         for (Hit h : EFFECTS) {
             float t = Mth.clamp((now - h.born) / HIT_LIFE, 0, 1);
             float fade = 1 - t;
             Random r = new Random(h.seed);
+            if (h.type >= 9) {
+                Fancy.hit(h, t, fade, detail, base, b, m, cam);
+                continue;
+            }
             orb(b, m, cam, h.pos, 0.5 + t * 1.2, base, fade * fade * 0.8f);
             orb(b, m, cam, h.pos, 0.25 + t * 0.4, 0xFFFFFF, (float) Math.pow(fade, 4));
             // общие слои: вспышка, осколки с гравитацией, кольцо
@@ -908,7 +933,7 @@ public class ClientEvents {
         startDraw(true);
         b.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
         Random r = new Random(42);
-        int stars = sky == 2 ? 900 : sky == 1 || sky == 3 ? 150 : 400;
+        int stars = (sky == 2 ? 900 : sky == 1 || sky == 3 ? 150 : 400) * Tools.pick(20, 50, 100) / 100;
         for (int i = 0; i < stars; i++) {
             Vec3 at = dome(r.nextDouble() * 360, 8 + r.nextDouble() * 82);
             float twinkle = 0.6f + 0.4f * Mth.sin(now * 0.1f + i);
@@ -990,6 +1015,6 @@ public class ClientEvents {
     @SubscribeEvent
     public static void title(ScreenEvent.Render.Post e) {
         if (!(e.getScreen() instanceof TitleScreen)) return;
-        e.getGuiGraphics().drawString(Minecraft.getInstance().font, "CrazyVisuals 8.0", 4, 4, accent());
+        e.getGuiGraphics().drawString(Minecraft.getInstance().font, "CrazyVisuals 12.0", 4, 4, accent());
     }
 }
