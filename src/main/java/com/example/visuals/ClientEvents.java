@@ -323,7 +323,7 @@ public class ClientEvents {
             g.fill(x1, y1, x2, y1 + 26, 0xE0141828);
             g.fill(x1, y1 + 26, x2, y1 + 27, accent());
             g.renderOutline(x1 - 1, y1 - 1, x2 - x1 + 2, y2 - y1 + 2, 0x90000000 | (accent() & 0xFFFFFF));
-            g.drawCenteredString(font, "CRAZYVISUALS 13.0", width / 2, y1 + 5, accent());
+            g.drawCenteredString(font, "CRAZYVISUALS 13.1", width / 2, y1 + 5, accent());
             g.drawCenteredString(font, TITLES[tab], width / 2, y1 + 15, 0xFFB0B4C8);
             g.fill(width / 2 - 68, y1 + 30, width / 2 - 67, y2 - 18, 0x40FFFFFF);
             super.render(g, mouseX, mouseY, partial);
@@ -1019,6 +1019,6 @@ public class ClientEvents {
     @SubscribeEvent
     public static void title(ScreenEvent.Render.Post e) {
         if (!(e.getScreen() instanceof TitleScreen)) return;
-        e.getGuiGraphics().drawString(Minecraft.getInstance().font, Lock.unlocked ? "CrazyVisuals 13.0" : "CrazyVisuals 13.0 - нужен код", 4, 4, accent());
+        e.getGuiGraphics().drawString(Minecraft.getInstance().font, "CrazyVisuals 13.1", 4, 4, accent());
     }
 }

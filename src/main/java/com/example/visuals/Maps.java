@@ -220,7 +220,8 @@ public class Maps {
             int rgb = color;
             if (depth > 0) return water(rgb, fx, fz, accent);
             if (STYLE.v == 0 && detail != null && per < 0.6) {
-                rgb = scale(rgb, 1 + (detail[(int) (fz * 16) * 16 + (int) (fx * 16)] - 1) * 0.8f);
+                int tx = Mth.clamp((int) (fx * 16), 0, 15), tz = Mth.clamp((int) (fz * 16), 0, 15);
+                rgb = scale(rgb, 1 + (detail[tz * 16 + tx] - 1) * 0.8f);
             }
             // свет плавно переходит от блока к блоку
             float gx = Mth.lerp(fx, h - hw, he - h), gz = Mth.lerp(fz, h - hn, hs - h);
@@ -403,8 +404,21 @@ public class Maps {
         CHUNKS.put(key(cx, cz), data);
     }
 
+    private static boolean broken;
+
     @SubscribeEvent
     public static void tick(TickEvent.ClientTickEvent e) {
+        if (broken) return;
+        try {
+            update(e);
+        } catch (RuntimeException error) {
+            broken = true;
+            mini = null;
+            com.mojang.logging.LogUtils.getLogger().error("CrazyVisuals: map disabled", error);
+        }
+    }
+
+    private static void update(TickEvent.ClientTickEvent e) {
         if (e.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level != world) {
