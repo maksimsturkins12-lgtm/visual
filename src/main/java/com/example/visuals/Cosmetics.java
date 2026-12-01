@@ -1,5 +1,6 @@
 package com.example.visuals;
 
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
 import com.mojang.math.Axis;
@@ -7,6 +8,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RenderPlayerEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -85,15 +87,29 @@ public class Cosmetics {
         quad(at(x2, y1, z1), at(x2, y1, z2), at(x2, y2, z2), at(x2, y2, z1), e, d, 1);
     }
 
-    // круглая лента: конус, цилиндр, кольцо, с боковым светом
+    // круглая лента: конус, цилиндр, кольцо, с боковым светом и фактурой
     private static void band(double y1, double r1, double y2, double r2, int c1, int c2, float a) {
-        for (int i = 0; i < 48; i++) {
-            double p = i * Math.PI / 24, q = (i + 1) * Math.PI / 24;
-            v(Math.cos(p) * r1, y1, Math.sin(p) * r1, lit(c1, p), a);
-            v(Math.cos(q) * r1, y1, Math.sin(q) * r1, lit(c1, q), a);
-            v(Math.cos(q) * r2, y2, Math.sin(q) * r2, lit(c2, q), a);
-            v(Math.cos(p) * r2, y2, Math.sin(p) * r2, lit(c2, p), a);
+        int rows = 8;
+        for (int j = 0; j < rows; j++) {
+            double t1 = j / (double) rows, t2 = (j + 1) / (double) rows;
+            for (int i = 0; i < 64; i++) {
+                double p = i * Math.PI / 32, q = (i + 1) * Math.PI / 32;
+                vertexOnBand(y1, r1, y2, r2, c1, c2, a, p, t1, i, j);
+                vertexOnBand(y1, r1, y2, r2, c1, c2, a, q, t1, i + 1, j);
+                vertexOnBand(y1, r1, y2, r2, c1, c2, a, q, t2, i + 1, j + 1);
+                vertexOnBand(y1, r1, y2, r2, c1, c2, a, p, t2, i, j + 1);
+            }
         }
+    }
+
+    private static void vertexOnBand(double y1, double r1, double y2, double r2, int c1, int c2, float a,
+                                     double angle, double t, int i, int j) {
+        double r = r1 + (r2 - r1) * t;
+        int color = lit(ClientEvents.mix(c1, c2, (float) t), angle);
+        int noise = Math.floorMod((i % 64) * 73 + j * 151, 11);
+        color = ClientEvents.mix(color, noise > 5 ? 0xFFFFFF : 0, Math.abs(noise - 5) * 0.012f);
+        color = ClientEvents.mix(color, 0, (float) ((1 - t) * 0.14));
+        v(Math.cos(angle) * r, y1 + (y2 - y1) * t, Math.sin(angle) * r, color, a);
     }
 
     private static int lit(int rgb, double angle) {
@@ -133,10 +149,11 @@ public class Cosmetics {
         pose.mulPose(Axis.YP.rotationDegrees(-body));
         m = pose.last().pose();
         b.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
-        if (WINGS.v != 0) wings(time, sneak);
         if (BACK.v != 0) cape(p, time, sneak);
-        if (AURA.v != 0) aura(time);
         tess.end();
+        if (WINGS.v != 0) wings(time, sneak);
+        if (AURA.v != 0) aura(time);
+        b = tess.getBuilder();
         pose.popPose();
 
         // голова: шляпа и очки
@@ -170,46 +187,6 @@ public class Cosmetics {
         return at(side * (0.06 + u * Math.cos(a)), h, -0.17 - u * Math.sin(a) - depth);
     }
 
-    private static void line(int side, double flap, double u1, double h1, double u2, double h2,
-                             double w, double depth, int c1, int c2, float a) {
-        double dx = u2 - u1, dy = h2 - h1, len = Math.max(1.0E-4, Math.hypot(dx, dy));
-        double nx = -dy / len * w, ny = dx / len * w;
-        quad(wp(side, flap, u1 + nx, h1 + ny, depth), wp(side, flap, u1 - nx, h1 - ny, depth),
-                wp(side, flap, u2 - nx * 0.5, h2 - ny * 0.5, depth), wp(side, flap, u2 + nx * 0.5, h2 + ny * 0.5, depth),
-                c1, c2, a);
-    }
-
-    // одно перо: округлая форма, переход цвета и стержень
-    private static void feather(int side, double flap, double u, double h, double angle, double len, double w,
-                                double depth, int base, int tip, float alpha) {
-        double dx = Math.cos(angle), dy = Math.sin(angle);
-        float variation = (float) Math.abs(Math.sin(u * 91 + h * 47)) * 0.09f;
-        base = ClientEvents.mix(base, 0, variation);
-        tip = ClientEvents.mix(tip, 0, variation);
-        double[] shape = {0.25, 0.85, 1, 0.95, 0.75, 0.45, 0.04};
-        for (int i = 0; i < shape.length - 1; i++) {
-            double t1 = i / 6.0, t2 = (i + 1) / 6.0;
-            double u1 = u + dx * len * t1, h1 = h + dy * len * t1, u2 = u + dx * len * t2, h2 = h + dy * len * t2;
-            double w1 = w * shape[i], w2 = w * shape[i + 1];
-            int c1 = ClientEvents.mix(base, tip, (float) t1), c2 = ClientEvents.mix(base, tip, (float) t2);
-            for (int k = -1; k <= 1; k += 2) {
-                int e1 = ClientEvents.mix(c1, 0, k < 0 ? 0.28f : 0.1f), e2 = ClientEvents.mix(c2, 0, k < 0 ? 0.28f : 0.1f);
-                v4(wp(side, flap, u1, h1, depth), c1, wp(side, flap, u1 - dy * w1 * k, h1 + dx * w1 * k, depth), e1,
-                        wp(side, flap, u2 - dy * w2 * k, h2 + dx * w2 * k, depth), e2, wp(side, flap, u2, h2, depth), c2, alpha);
-            }
-        }
-        for (int i = 1; i < 9; i++) {
-            double t = i / 10.0, bu = u + dx * len * t, bh = h + dy * len * t, bw = w * (t < 0.6 ? 0.85 : 0.55);
-            int dark = ClientEvents.mix(ClientEvents.mix(base, tip, (float) t), 0, 0.22f);
-            for (int k = -1; k <= 1; k += 2) {
-                line(side, flap, bu, bh, bu + dx * len * 0.09 - dy * bw * k, bh + dy * len * 0.09 + dx * bw * k,
-                        w * 0.035, depth + 0.001, dark, dark, alpha * 0.8f);
-            }
-        }
-        line(side, flap, u, h, u + dx * len * 0.85, h + dy * len * 0.85, w * 0.09, depth + 0.002,
-                ClientEvents.mix(base, 0xFFFFFF, 0.6f), tip, alpha);
-    }
-
     private static void v4(double[] p, int cp, double[] q, int cq, double[] r, int cr, double[] s, int cs, float a) {
         cp = shade(cp, p, q, r, s);
         cq = shade(cq, p, q, r, s);
@@ -221,132 +198,44 @@ public class Cosmetics {
         v(s[0], s[1], s[2], cs, a);
     }
 
+    private static final String[] WING_FILES = {"", "angel", "demon", "butterfly", "neon", "fire", "ice", "rainbow"};
+
+    // крылья: нарисованная текстура на гибкой сетке, поэтому они сгибаются при взмахе
     private static void wings(float time, double sneak) {
         int type = WINGS.v;
         double k = new double[]{0.7, 1, 1.35, 1.8}[SIZE.v];
         float speed = new float[]{0.06f, 0.12f, 0.25f}[SPEED.v];
         double flap = 0.38 + Math.sin(time * speed) * 0.32;
         double root = 1.25 + sneak;
+        boolean tinted = type == 3 || type == 4;
+        int color = tinted ? tint() : 0xFFFFFF;
+        float light = type == 4 || type == 5 || type == 7 ? 1 : ambient;
+
+        RenderSystem.setShader(GameRenderer::getPositionColorTexShader);
+        RenderSystem.setShaderTexture(0, Tex.of("wing/" + WING_FILES[type]));
+        Tesselator tess = Tesselator.getInstance();
+        BufferBuilder buffer = tess.getBuilder();
+        buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR_TEX);
+        int n = 14;
         for (int side = -1; side <= 1; side += 2) {
-            if (type == 2) {
-                demon(side, flap, root, k);
-            } else if (type == 3) {
-                butterfly(side, flap, root, k);
-            } else {
-                feathered(type, side, flap, root, k, time);
-            }
-        }
-    }
-
-    private static void feathered(int type, int side, double flap, double root, double k, float time) {
-        float alpha = type == 4 ? 0.8f : type == 6 ? 0.88f : 1f;
-        // три ряда: длинные маховые, средние и короткие кроющие
-        int[] counts = {22, 18, 14};
-        double[] lengths = {1, 0.62, 0.34};
-        for (int layer = 0; layer < 3; layer++) {
-            for (int i = 0; i < counts[layer]; i++) {
-                float t = i / (float) (counts[layer] - 1);
-                double u = (0.03 + t * 0.9) * k;
-                double h = root + (Math.sin(t * Math.PI * 0.72) * 0.52 - t * t * 0.08) * k;
-                double angle = -Math.PI / 2 + Math.pow(t, 1.6) * 1.25;
-                double len = (0.3 + Math.sin(t * Math.PI * 0.8) * 0.28 + t * 0.3) * lengths[layer] * k;
-                int base, tip;
-                if (type == 1) { base = 0xFFFFFF; tip = ClientEvents.mix(0xE8EAF4, tint(), 0.25f); }
-                else if (type == 4) { base = 0xFFFFFF; tip = tint(); }
-                else if (type == 5) {
-                    base = 0xFFF2A0; tip = ClientEvents.mix(0xFF7A00, 0xB00800, t);
-                    len *= 1 + 0.18 * Math.sin(time * 0.35 + i * 1.7);
-                }
-                else if (type == 6) { base = 0xF4FDFF; tip = 0x3E8CF0; }
-                else { base = Mth.hsvToRgb((t * 0.8f + time * 0.008f) % 1f, 0.45f, 1f);
-                       tip = Mth.hsvToRgb((t * 0.8f + 0.12f + time * 0.008f) % 1f, 0.85f, 1f); }
-                if (layer > 0) base = ClientEvents.mix(base, tip, 0.1f);
-                feather(side, flap, u, h, angle, len, (0.062 - layer * 0.008) * k,
-                        layer * 0.012 + i * 0.0004, base, tip, alpha);
-            }
-        }
-        // кость вдоль верхнего края
-        for (int i = 0; i < 12; i++) {
-            double a = i / 12.0, c = (i + 1) / 12.0;
-            int col = type == 5 ? 0xFFD060 : type == 1 ? 0xF0F0F8 : tint();
-            line(side, flap, a * 0.93 * k, root + (Math.sin(a * Math.PI * 0.72) * 0.52 - a * a * 0.08) * k + 0.02 * k,
-                    c * 0.93 * k, root + (Math.sin(c * Math.PI * 0.72) * 0.52 - c * c * 0.08) * k + 0.02 * k,
-                    0.032 * k * (1 - a * 0.6), 0.045, col, col, alpha);
-        }
-    }
-
-    private static void demon(int side, double flap, double root, double k) {
-        double[] elbow = {0.45 * k, root + 0.48 * k};
-        double[][] tips = {{1.25 * k, root + 0.35 * k}, {1.1 * k, root - 0.15 * k}, {0.78 * k, root - 0.45 * k},
-                {0.4 * k, root - 0.55 * k}, {0.04 * k, root - 0.3 * k}};
-        int dark = 0x1A0508, red = ClientEvents.mix(0x7A0C18, tint(), 0.2f);
-        // перепонка с фестонами между пальцами
-        for (int f = 0; f < tips.length - 1; f++) {
-            for (int i = 0; i < 8; i++) {
-                double[] p = edge(tips[f], tips[f + 1], elbow, i / 8.0), q = edge(tips[f], tips[f + 1], elbow, (i + 1) / 8.0);
-                quad(wp(side, flap, elbow[0], elbow[1], 0), wp(side, flap, elbow[0], elbow[1], 0),
-                        wp(side, flap, q[0], q[1], 0), wp(side, flap, p[0], p[1], 0), dark, red, 0.96f);
-            }
-        }
-        quad(wp(side, flap, 0, root + 0.08 * k, 0), wp(side, flap, elbow[0], elbow[1], 0),
-                wp(side, flap, tips[4][0], tips[4][1], 0), wp(side, flap, 0, root - 0.12 * k, 0), dark, red, 0.96f);
-        line(side, flap, 0, root, elbow[0], elbow[1], 0.05 * k, 0.012, 0x4A1018, 0x70202A, 1);
-        for (int f = 0; f < 4; f++) {
-            line(side, flap, elbow[0], elbow[1], tips[f][0], tips[f][1], 0.028 * k, 0.012, 0x70202A, 0x2A080C, 1);
-        }
-        line(side, flap, elbow[0], elbow[1], elbow[0] + 0.07 * k, elbow[1] + 0.2 * k, 0.03 * k, 0.014, 0xD8C8B0, 0xFFFFFF, 1);
-    }
-
-    private static double[] edge(double[] a, double[] b2, double[] centre, double t) {
-        double sag = Math.sin(t * Math.PI) * 0.18;
-        double u = a[0] + (b2[0] - a[0]) * t, h = a[1] + (b2[1] - a[1]) * t;
-        return new double[]{u + (centre[0] - u) * sag, h + (centre[1] - h) * sag};
-    }
-
-    private static void butterfly(int side, double flap, double root, double k) {
-        petal(side, flap, root, 0.05, 1.15 * k, 0.72, 0.42 * k);
-        petal(side, flap, root - 0.08, 0.05, 0.78 * k, -0.7, 0.3 * k);
-    }
-
-    private static void petal(int side, double flap, double root, double u0, double len, double angle, double width) {
-        int c = tint(), light = ClientEvents.mix(c, 0xFFFFFF, 0.65f), black = 0x120C18;
-        double dx = Math.cos(angle), dy = Math.sin(angle);
-        int n = 20;
-        for (int i = 0; i < n; i++) {
-            double t1 = i / (double) n, t2 = (i + 1) / (double) n;
-            double w1 = Math.pow(Math.sin(Math.PI * Math.min(0.995, t1 * 0.92)), 0.65) * width * (0.4 + t1 * 0.6);
-            double w2 = Math.pow(Math.sin(Math.PI * Math.min(0.995, t2 * 0.92)), 0.65) * width * (0.4 + t2 * 0.6);
-            if (i == n - 1) w2 = 0;
-            for (int s = -1; s <= 1; s += 2) {
-                // середина светлая, дальше основной цвет и тёмная кайма
-                double[] stops = {0, 0.4, 0.8, 1};
-                int[] colors = {light, c, ClientEvents.mix(c, black, 0.35f), black};
-                for (int j = 0; j < 3; j++) {
-                    v4(petalPoint(side, flap, root, u0, len, dx, dy, t1, s * w1 * stops[j]), colors[j],
-                            petalPoint(side, flap, root, u0, len, dx, dy, t1, s * w1 * stops[j + 1]), colors[j + 1],
-                            petalPoint(side, flap, root, u0, len, dx, dy, t2, s * w2 * stops[j + 1]), colors[j + 1],
-                            petalPoint(side, flap, root, u0, len, dx, dy, t2, s * w2 * stops[j]), colors[j], 0.95f);
+            // два слоя дают толщину
+            for (int layer = 1; layer >= 0; layer--) {
+                for (int i = 0; i < n; i++) {
+                    for (int j = 0; j < n; j++) {
+                        int[][] corners = {{i, j}, {i + 1, j}, {i + 1, j + 1}, {i, j + 1}};
+                        for (int[] c : corners) {
+                            float tu = c[0] / (float) n, tv = c[1] / (float) n;
+                            double u = tu * 1.6 * k, h = root + (0.9 - tv * 1.8) * k;
+                            double[] p = wp(side, flap, u, h, layer * 0.02);
+                            float shadeBy = light * (layer == 1 ? 0.6f : 1f) * (0.82f + 0.18f * (1 - tv));
+                            Tex.vertex(buffer, m, p[0], p[1], p[2], ClientEvents.mix(0, color, shadeBy), 1, tu, tv);
+                        }
+                    }
                 }
             }
         }
-        for (int v = -2; v <= 2; v++) {
-            double[] p = petalPoint2(u0, root, len * 0.8, dx, dy, 1, v * width * 0.28);
-            line(side, flap, u0, root, p[0], p[1], 0.008, 0.003, black, black, 0.9f);
-        }
-        for (int i = 0; i < 4; i++) {
-            double[] p = petalPoint2(u0, root, len, dx, dy, 0.62 + i * 0.08, width * (0.38 - i * 0.12));
-            line(side, flap, p[0] - 0.02, p[1], p[0] + 0.02, p[1], 0.02, 0.005, 0xFFFFFF, 0xFFFFFF, 1);
-        }
-    }
-
-    private static double[] petalPoint2(double u0, double root, double len, double dx, double dy, double t, double w) {
-        return new double[]{u0 + dx * len * t - dy * w, root + dy * len * t + dx * w};
-    }
-
-    private static double[] petalPoint(int side, double flap, double root, double u0, double len,
-                                       double dx, double dy, double t, double w) {
-        double[] p = petalPoint2(u0, root, len, dx, dy, t, w);
-        return wp(side, flap, p[0], p[1], 0);
+        tess.end();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
     }
 
     // плащ из сетки: складки, волны на ветру и рисунок
@@ -409,34 +298,55 @@ public class Cosmetics {
         return ClientEvents.mix(c, 0, shade);
     }
 
+    private static Vec3 vec(double x, double y, double z) {
+        return new Vec3(x, y, z);
+    }
+
     private static void aura(float time) {
         int c = tint();
+        boolean circle = AURA.v == 4;
+        RenderSystem.setShader(GameRenderer::getPositionColorTexShader);
+        RenderSystem.setShaderTexture(0, AURA.v == 1 ? Tex.RING : circle ? Tex.CIRCLE : Tex.GLOW);
+        RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
+        RenderSystem.depthMask(false);
+        Tesselator tess = Tesselator.getInstance();
+        BufferBuilder buffer = tess.getBuilder();
+        buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR_TEX);
         if (AURA.v == 1) {
-            for (int k = 0; k < 3; k++) {
-                double y = 0.2 + ((time * 0.02 + k / 3.0) % 1) * 1.7;
-                band(y, 0.65, y + 0.04, 0.65, c, 0xFFFFFF, 0.7f);
+            for (int i = 0; i < 4; i++) {
+                double phase = (time * 0.015 + i / 4.0) % 1;
+                float alpha = (float) Math.sin(phase * Math.PI);
+                Tex.quad(buffer, m, vec(0, phase * 2, 0), vec(0.95, 0, 0), vec(0, 0, 0.95), c, alpha);
             }
-        } else if (AURA.v == 2) {
-            for (int k = 0; k < 5; k++) {
-                double a = time * 0.08 + k * Math.PI * 0.4;
-                double x = Math.cos(a) * 0.75, z = Math.sin(a) * 0.75, y = 1 + Math.sin(a * 2 + k) * 0.4;
-                box(x - 0.05, y - 0.05, z - 0.05, x + 0.05, y + 0.05, z + 0.05, c);
-            }
-        } else if (AURA.v == 3) {
-            for (int i = 0; i < 90; i++) {
-                double a = i * 0.25 + time * 0.12, y = i / 45.0;
-                double x = Math.cos(a) * 0.6, z = Math.sin(a) * 0.6;
-                box(x - 0.02, y, z - 0.02, x + 0.02, y + 0.04, z + 0.02, ClientEvents.mix(c, 0xFFFFFF, i / 90f));
-            }
+        } else if (circle) {
+            double a = time * 0.025;
+            Tex.quad(buffer, m, vec(0, 0.03, 0), vec(Math.cos(a) * 1.25, 0, Math.sin(a) * 1.25),
+                    vec(-Math.sin(a) * 1.25, 0, Math.cos(a) * 1.25), c, 1);
+            Tex.quad(buffer, m, vec(0, 0.05, 0), vec(Math.cos(-a * 2) * 0.7, 0, Math.sin(-a * 2) * 0.7),
+                    vec(-Math.sin(-a * 2) * 0.7, 0, Math.cos(-a * 2) * 0.7), ClientEvents.mix(c, 0xFFFFFF, 0.5f), 0.8f);
         } else {
-            band(0.03, 0.8, 0.03, 0.86, c, c, 0.9f);
-            band(0.03, 0.55, 0.03, 0.58, c, c, 0.7f);
-            for (int k = 0; k < 8; k++) {
-                double a = time * 0.03 + k * Math.PI / 4;
-                double x = Math.cos(a) * 0.71, z = Math.sin(a) * 0.71;
-                box(x - 0.05, 0.02, z - 0.05, x + 0.05, 0.04, z + 0.05, 0xFFFFFF);
+            int count = AURA.v == 2 ? 6 : 90;
+            for (int i = 0; i < count; i++) {
+                boolean orbs = AURA.v == 2;
+                // у орбов есть хвосты из затухающих копий
+                for (int tail = 0; tail < (orbs ? 10 : 1); tail++) {
+                    double a = orbs ? (time - tail * 1.2) * 0.08 + i * Math.PI / 3 : i * 0.25 + time * 0.12;
+                    double radius = orbs ? 0.85 : 0.65;
+                    double y = orbs ? 1 + Math.sin(a * 2 + i) * 0.45 : i / 45.0;
+                    double size = orbs ? 0.2 * (1 - tail / 11.0) : 0.09;
+                    Vec3 at = vec(Math.cos(a) * radius, y, Math.sin(a) * radius);
+                    float alpha = orbs ? 1 - tail / 10f : 0.9f;
+                    int color = ClientEvents.mix(c, 0xFFFFFF, orbs && tail == 0 ? 0.6f : 0);
+                    Tex.quad(buffer, m, at, vec(size, 0, 0), vec(0, size, 0), color, alpha);
+                    Tex.quad(buffer, m, at, vec(0, 0, size), vec(0, size, 0), color, alpha);
+                    Tex.quad(buffer, m, at, vec(size, 0, 0), vec(0, 0, size), color, alpha);
+                }
             }
         }
+        tess.end();
+        RenderSystem.depthMask(true);
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
     }
 
     private static void hat(float time) {

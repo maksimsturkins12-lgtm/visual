@@ -319,7 +319,7 @@ public class ClientEvents {
             g.fill(x1, y1, x2, y1 + 26, 0xE0141828);
             g.fill(x1, y1 + 26, x2, y1 + 27, accent());
             g.renderOutline(x1 - 1, y1 - 1, x2 - x1 + 2, y2 - y1 + 2, 0x90000000 | (accent() & 0xFFFFFF));
-            g.drawCenteredString(font, "CRAZYVISUALS 7.0", width / 2, y1 + 5, accent());
+            g.drawCenteredString(font, "CRAZYVISUALS 8.0", width / 2, y1 + 5, accent());
             g.drawCenteredString(font, TITLES[tab], width / 2, y1 + 15, 0xFFB0B4C8);
             g.fill(width / 2 - 68, y1 + 30, width / 2 - 67, y2 - 18, 0x40FFFFFF);
             super.render(g, mouseX, mouseY, partial);
@@ -505,18 +505,9 @@ public class ClientEvents {
         beam(b, m, cam, from, to, width * 0.6, mix(rgb, 0xFFFFFF, 0.75f), alpha);
     }
 
-    // круглое свечение, повёрнутое к камере
+    // мягкое свечение из текстуры
     static void orb(BufferBuilder b, Matrix4f m, Vec3 cam, Vec3 center, double radius, int rgb, float alpha) {
-        Vec3 c = center.subtract(cam);
-        Vec3 u = c.cross(new Vec3(0, 1, 0.001)).normalize().scale(radius * widthScale);
-        Vec3 v = c.cross(u).normalize().scale(radius * widthScale);
-        for (int i = 0; i < 12; i++) {
-            double p = i * Math.PI / 6, q = (i + 1) * Math.PI / 6;
-            point(b, m, c, rgb, alpha);
-            point(b, m, c.add(u.scale(Math.cos(p))).add(v.scale(Math.sin(p))), rgb, 0);
-            point(b, m, c.add(u.scale(Math.cos(q))).add(v.scale(Math.sin(q))), rgb, 0);
-            point(b, m, c, rgb, alpha);
-        }
+        Tex.add(Tex.GLOW, center, radius * widthScale * 1.7, 0, rgb, alpha, false);
     }
 
     static void ring(BufferBuilder b, Matrix4f m, Vec3 cam, Vec3 center, double radius, double width, int rgb, float alpha) {
@@ -530,9 +521,7 @@ public class ClientEvents {
     }
 
     static void star(BufferBuilder b, Matrix4f m, Vec3 cam, Vec3 c, double size, int rgb, float alpha) {
-        orb(b, m, cam, c, size * 1.8, rgb, alpha * 0.6f);
-        glowBeam(b, m, cam, c.add(-size, 0, 0), c.add(size, 0, 0), size * 0.12, rgb, alpha);
-        glowBeam(b, m, cam, c.add(0, -size, 0), c.add(0, size, 0), size * 0.12, rgb, alpha);
+        Tex.add(Tex.SPARK, c, size * 2.6, c.x * 3 + c.z * 5, rgb, alpha, false);
     }
 
     static Vec3 randomDir(Random r) {
@@ -615,6 +604,21 @@ public class ClientEvents {
                     orb(b, m, cam, prev.pos.add(pt.pos).scale(0.5), 0.15 + 0.2 * fade, base, fade * 0.18f);
                     orb(b, m, cam, pt.pos, 0.12 + 0.18 * fade, base, fade * 0.18f);
                 }
+                if (prev != null && prev.pos.distanceToSqr(pt.pos) < 9) {
+                    int age = ticks - pt.born;
+                    if (trail == 6) { // пламя и дым
+                        Tex.add(Tex.SMOKE, pt.pos.add(0, age * 0.035, 0), 0.25 + age * 0.012, pt.born + now * 0.05,
+                                mix(0xFFAA22, 0x992200, 1 - fade), fade * 0.9f, false);
+                        Tex.add(Tex.GLOW, pt.pos, 0.45 * fade, 0, 0xFF6A10, fade * 0.7f, false);
+                    } else {
+                        Tex.add(Tex.SMOKE, pt.pos, 0.28 + (1 - fade) * 0.35, pt.born * 2.4 + now * 0.03, base, fade * 0.35f, false);
+                        if (pt.born % 3 == 0) {
+                            Random glint = new Random(pt.born * 101L);
+                            Tex.add(Tex.SPARK, pt.pos.add(randomDir(glint).scale(0.35)), 0.24 * fade, 0,
+                                    mix(base, 0xFFFFFF, 0.5f), fade, false);
+                        }
+                    }
+                }
                 // мелкая пыльца вокруг любого следа
                 Random dust = new Random(pt.born * 7919L);
                 for (int k = 0; k < 4; k++) {
@@ -648,6 +652,23 @@ public class ClientEvents {
             }
             ring(b, m, cam, h.pos.add(0, -0.5, 0), 0.2 + Math.sqrt(t) * 1.3, 0.025 * fade, base, fade * 0.7f);
 
+            float grow = 1 - fade * fade * fade;
+            Tex.add(Tex.GLOW, h.pos, 1.5 * fade + 0.2, 0, base, fade, false);
+            Tex.add(Tex.SPARK, h.pos, 1.7 * fade * fade, (h.seed % 7) * 0.4, 0xFFFFFF, fade * fade, false);
+            Tex.add(Tex.RING, h.pos, 0.2 + grow * 1.7, 0, mix(base, 0xFFFFFF, fade * 0.6f), fade * fade, false);
+            Tex.add(Tex.RING, h.pos.add(0, -0.7, 0), 0.3 + grow * 2.1, 0, base, fade * 0.8f, true);
+            Random puff = new Random(h.seed ^ 4321L);
+            for (int i = 0; i < 7; i++) {
+                Vec3 d = randomDir(puff).scale(0.15 + grow * 0.75);
+                Tex.add(Tex.SMOKE, h.pos.add(d).add(0, t * 0.3, 0), 0.3 + t * 0.55, i * 0.9 + t * 2,
+                        mix(base, 0x504060, t), fade * 0.65f, false);
+            }
+            if (t < 0.6f) {
+                double angle = (h.seed & 1023) * 0.01;
+                float cut = 1 - t / 0.6f;
+                Tex.add(Tex.SLASH, h.pos, 1.0 + t * 0.9, angle, mix(base, 0xFFFFFF, 0.55f), cut, false);
+                if (h.type == 4) Tex.add(Tex.SLASH, h.pos, 1.2 + t, angle + 1.9, 0xFFFFFF, cut, false);
+            }
             // горячие искры по дугам: от белого к цвету, с хвостом и отскоком от земли
             Random hot = new Random(h.seed ^ 913L);
             for (int i = 0; i < (int) (24 * detail); i++) {
@@ -764,6 +785,7 @@ public class ClientEvents {
             }
         }
         tess.end();
+        Tex.flush(m, cam);
         endDraw();
     }
 
@@ -968,6 +990,6 @@ public class ClientEvents {
     @SubscribeEvent
     public static void title(ScreenEvent.Render.Post e) {
         if (!(e.getScreen() instanceof TitleScreen)) return;
-        e.getGuiGraphics().drawString(Minecraft.getInstance().font, "CrazyVisuals 7.0", 4, 4, accent());
+        e.getGuiGraphics().drawString(Minecraft.getInstance().font, "CrazyVisuals 8.0", 4, 4, accent());
     }
 }

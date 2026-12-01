@@ -56,7 +56,11 @@ public class Maps {
     private static final Map<Long, int[]> CHUNKS = new HashMap<>();
     private static final Map<Long, int[]> HEIGHTS = new HashMap<>();
     private static final Map<BlockState, Integer> COLORS = new HashMap<>();
+    private static final Map<Long, BlockState[]> STATES = new HashMap<>();
+    private static final Map<BlockState, float[]> DETAIL = new HashMap<>();
     private static Level world;
+    private static final ResourceLocation FRAME_ROUND = Tex.of("gui/frame_round");
+    private static final ResourceLocation FRAME_SQUARE = Tex.of("gui/frame_square");
     private static int ticks, cursor;
     private static Canvas mini;
 
@@ -91,6 +95,17 @@ public class Maps {
                     int rgb = 0x101018;
                     if (data != null) {
                         rgb = data[(z & 15) * 16 + (x & 15)];
+                        // вблизи видны пиксели настоящих текстур блоков
+                        BlockState[] states = STATES.get(key(x >> 4, z >> 4));
+                        if (blocksPerPixel < 0.75 && states != null) {
+                            float[] detail = DETAIL.get(states[(z & 15) * 16 + (x & 15)]);
+                            if (detail != null) {
+                                double wx = centerX + (px - half) * blocksPerPixel, wz = centerZ + (pz - half) * blocksPerPixel;
+                                float f = detail[(int) ((wz - Math.floor(wz)) * 16) * 16 + (int) ((wx - Math.floor(wx)) * 16)];
+                                rgb = f > 1 ? ClientEvents.mix(rgb, 0xFFFFFF, Math.min(0.5f, f - 1))
+                                        : ClientEvents.mix(rgb, 0, Math.min(0.6f, 1 - f));
+                            }
+                        }
                         // свет с северо-запада по перепаду высот
                         int h = height(x, z, 0);
                         int slope = (h - height(x - 1, z, h)) + (h - height(x, z - 1, h));
@@ -126,6 +141,16 @@ public class Maps {
                     n++;
                 }
             }
+            if (n > 0) {
+                float average = (r + g + b) / (3f * n);
+                float[] detail = new float[256];
+                for (int i = 0; i < 256; i++) {
+                    int abgr = sprite.getPixelRGBA(0, (i % 16) * w / 16, (i / 16) * h / 16);
+                    float value = ((abgr & 255) + (abgr >> 8 & 255) + (abgr >> 16 & 255)) / 3f;
+                    detail[i] = (abgr >>> 24) < 20 || average < 1 ? 1 : value / average;
+                }
+                DETAIL.put(s, detail);
+            }
             return n == 0 ? 0x808080 : (int) (r / n) << 16 | (int) (g / n) << 8 | (int) (b / n);
         });
     }
@@ -142,6 +167,7 @@ public class Maps {
         LevelChunk chunk = level.getChunk(cx, cz);
         int[] data = new int[256];
         int[] heights = new int[256];
+        BlockState[] states = new BlockState[256];
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         boolean roof = level.dimensionType().hasCeiling();
         for (int x = 0; x < 16; x++) {
@@ -171,10 +197,12 @@ public class Maps {
                     if (tint != -1) rgb = multiply(rgb, tint);
                 }
                 heights[z * 16 + x] = top;
+                states[z * 16 + x] = state;
                 data[z * 16 + x] = rgb;
             }
         }
         HEIGHTS.put(key(cx, cz), heights);
+        STATES.put(key(cx, cz), states);
         CHUNKS.put(key(cx, cz), data);
     }
 
@@ -186,6 +214,8 @@ public class Maps {
             world = mc.level;
             CHUNKS.clear();
             HEIGHTS.clear();
+            STATES.clear();
+            DETAIL.clear();
             COLORS.clear();
         }
         if (mc.player == null || mc.level == null) return;
@@ -224,27 +254,16 @@ public class Maps {
                 || mc.options.hideGui || mc.options.renderDebug) return;
         GuiGraphics g = e.getGuiGraphics();
         int size = new int[]{64, 90, 120}[SIZE.v];
-        int x = g.guiWidth() - size - 6, y = 6;
+        int x = g.guiWidth() - size - 12, y = 12;
         int accent = ClientEvents.accent();
         boolean round = SHAPE.v == 0;
         double cx = x + size / 2.0, cy = y + size / 2.0;
-        if (!round) {
-            g.fill(x - 2, y - 2, x + size + 2, y + size + 2, 0xFF101014);
-            g.renderOutline(x - 1, y - 1, size + 2, size + 2, accent);
-        }
         RenderSystem.enableBlend();
         g.blit(mini.id, x, y, size, size, 0, 0, mini.size, mini.size, mini.size, mini.size);
-        if (round) {
-            // гладкая рамка по кругу
-            for (int i = 0; i < 720; i++) {
-                double a = i * Math.PI / 360;
-                for (int r = 0; r < 4; r++) {
-                    int px = (int) Math.floor(cx + Math.cos(a) * (size / 2.0 + r - 1));
-                    int py = (int) Math.floor(cy + Math.sin(a) * (size / 2.0 + r - 1));
-                    g.fill(px, py, px + 1, py + 1, r == 1 || r == 2 ? accent : 0xFF101014);
-                }
-            }
-        }
+        // золотая рамка из текстуры
+        int frame = Math.round(size / 0.89f), off = (frame - size) / 2;
+        RenderSystem.enableBlend();
+        g.blit(round ? FRAME_ROUND : FRAME_SQUARE, x - off, y - off, frame, frame, 0, 0, 512, 512, 512, 512);
         double scale = size / (mini.size * new double[]{0.25, 0.5, 1}[ZOOM.v]);
         if (MOBS.v == 1) {
             for (Entity en : mc.level.entitiesForRendering()) {
