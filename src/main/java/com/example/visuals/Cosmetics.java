@@ -18,11 +18,13 @@ import org.joml.Matrix4f;
 @Mod.EventBusSubscriber(modid = Visuals.ID, value = Dist.CLIENT)
 public class Cosmetics {
     static final Extra.Opt WINGS = new Extra.Opt("wings", "Крылья", 0,
-            "Выкл", "Ангел", "Демон", "Бабочка", "Неон", "Огонь", "Лёд", "Радуга");
+            "Выкл", "Ангел", "Демон", "Бабочка", "Неон", "Огонь", "Лёд", "Радуга",
+            "Лавовый демон", "Демон бездны");
     static final Extra.Opt HAT = new Extra.Opt("hat", "Шляпа", 0,
             "Выкл", "Нимб", "Корона", "Цилиндр", "Волшебник", "Рога демона", "Ушки", "Китайская", "Санта",
             "Бараньи рога", "Оленьи рога", "Ледяные рога", "Венок");
-    static final Extra.Opt AURA = new Extra.Opt("aura", "Аура", 0, "Выкл", "Кольца", "Орбы", "Спираль", "Руны");
+    static final Extra.Opt AURA = new Extra.Opt("aura", "Аура", 0, "Выкл", "Кольца", "Орбы", "Спираль", "Руны",
+            "Пламя", "Молнии", "Святая", "Тьма", "Сакура", "Ледяная", "Торнадо", "Галактика");
     static final Extra.Opt BACK = new Extra.Opt("cape", "Плащ", 0,
             "Выкл", "Королевский", "Звёздное небо", "Пламя", "Неон", "Радуга");
     static final Extra.Opt GLASSES = new Extra.Opt("glasses", "Очки", 0, "Выкл", "Вкл");
@@ -156,7 +158,7 @@ public class Cosmetics {
         if (BACK.v != 0) cape(p, time, sneak);
         tess.end();
         if (WINGS.v != 0) wings(time, sneak);
-        if (AURA.v != 0) aura(time);
+        if (AURA.v != 0) Auras.render(m, AURA.v, time, tint(), body);
         b = tess.getBuilder();
         pose.popPose();
 
@@ -209,18 +211,33 @@ public class Cosmetics {
         float speed = new float[]{0.06f, 0.12f, 0.25f}[SPEED.v];
         double flap = 0.38 + Math.sin(time * speed) * 0.32;
         double root = 1.25 + sneak;
-        boolean feathers = type != 2 && type != 3;
+        boolean demon = type == 2 || type == 8 || type == 9;
+        boolean feathers = !demon && type != 3;
+        String skin = type == 2 ? "demon" : type == 8 ? "demon_lava" : type == 9 ? "demon_void" : "butterfly";
 
         RenderSystem.setShader(GameRenderer::getPositionColorTexShader);
-        RenderSystem.setShaderTexture(0, feathers ? Tex.FEATHER : Tex.of(type == 2 ? "wing/demon" : "wing/butterfly"));
+        RenderSystem.setShaderTexture(0, feathers ? Tex.FEATHER : Tex.of("wing/" + skin));
         Tesselator tess = Tesselator.getInstance();
         BufferBuilder buffer = tess.getBuilder();
         buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR_TEX);
         for (int side = -1; side <= 1; side += 2) {
             if (feathers) featherWing(buffer, type, side, flap, root, k, time);
-            else curvedWing(buffer, type, side, flap, root, k);
+            else curvedWing(buffer, type, side, flap, root, k, false, 1);
         }
         tess.end();
+
+        // у демона прожилки на крыльях светятся и пульсируют
+        if (demon) {
+            RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
+            RenderSystem.depthMask(false);
+            RenderSystem.setShaderTexture(0, Tex.of("wing/" + skin + "_glow"));
+            buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR_TEX);
+            float pulse = (type == 2 ? 0.45f : 0.75f) + 0.25f * Mth.sin(time * 0.11f);
+            for (int side = -1; side <= 1; side += 2) curvedWing(buffer, type, side, flap, root, k, true, pulse);
+            tess.end();
+            RenderSystem.depthMask(true);
+            RenderSystem.defaultBlendFunc();
+        }
 
         // кости, когти и тельце
         RenderSystem.setShader(GameRenderer::getPositionColorShader);
@@ -237,12 +254,20 @@ public class Cosmetics {
                 }
                 int color = type == 5 ? 0xFFD878 : type == 6 ? 0xD8F4FF : type == 4 ? tint() : 0xECEAF2;
                 tube(path, radius, color, color, 8);
-            } else if (type == 2) {
+            } else if (demon) {
                 double[][] tips = {{1.30, 0.42}, {1.15, -0.12}, {0.82, -0.48}, {0.44, -0.62}};
                 double[] elbow = {0.46, 0.55};
-                demonBone(side, flap, root, k, new double[]{0.03, 0.05}, elbow, 0.055, 0.04);
-                for (double[] tip : tips) demonBone(side, flap, root, k, elbow, tip, 0.032, 0.006);
-                demonBone(side, flap, root, k, elbow, new double[]{0.55, 0.80}, 0.034, 0.002);
+                int dark = type == 2 ? 0x2E080C : type == 8 ? 0x1C1414 : 0x180C30;
+                int pale = type == 2 ? 0x8A2430 : type == 8 ? 0x70483C : 0x6A3CA8;
+                demonBone(side, flap, root, k, new double[]{0.03, 0.05}, elbow, 0.05, 0.038, dark, pale);
+                for (double[] tip : tips) demonBone(side, flap, root, k, elbow, tip, 0.026, 0.005, dark, pale);
+                // когти и шипы
+                demonBone(side, flap, root, k, elbow, new double[]{0.60, 0.83}, 0.032, 0.001, 0x8A7460, 0xFFF4E0);
+                demonBone(side, flap, root, k, new double[]{0.41, 0.54}, new double[]{0.33, 0.74}, 0.02, 0.001, 0x8A7460, 0xFFF4E0);
+                for (int spike = 1; spike <= 3; spike++) {
+                    double u = 0.03 + 0.43 * spike / 4.0, h = 0.05 + 0.5 * spike / 4.0 + 0.04;
+                    demonBone(side, flap, root, k, new double[]{u, h}, new double[]{u - 0.06, h + 0.09}, 0.016, 0.001, dark, 0xE8D4B8);
+                }
             }
         }
         if (type == 3) {
@@ -307,13 +332,14 @@ public class Cosmetics {
 
     // изгиб перепонки в глубину
     private static double billow(int type, double u, double h, double k) {
-        if (type == 2) return (Math.sin(u * 2.4) * 0.09 + Math.sin(Math.atan2(h - 0.55, u - 0.46) * 8) * 0.028) * k;
+        if (type != 3) return (Math.sin(u * 2.4) * 0.09 + Math.sin(Math.atan2(h - 0.55, u - 0.46) * 8) * 0.028) * k;
         return Math.sin(Math.min(u, 1.4) / 1.4 * Math.PI) * 0.14 * k;
     }
 
-    private static void curvedWing(BufferBuilder buffer, int type, int side, double flap, double root, double k) {
+    private static void curvedWing(BufferBuilder buffer, int type, int side, double flap, double root, double k,
+                                   boolean glow, float alpha) {
         int color = type == 3 ? tint() : 0xFFFFFF;
-        int n = Tools.pick(10, 16, 22);
+        int n = Tools.pick(14, 18, 24);
         for (int i = 0; i < n; i++) {
             for (int j = 0; j < n; j++) {
                 int[][] corners = {{i, j}, {i + 1, j}, {i + 1, j + 1}, {i, j + 1}};
@@ -324,13 +350,14 @@ public class Cosmetics {
                     double[] p = wp(side, flap, u * k, root + h * k, bend);
                     double next = billow(type, u + 0.05, h, k);
                     float shadow = ambient * Mth.clamp((float) (0.85 + (next - bend) * 7), 0.5f, 1.1f);
-                    Tex.vertex(buffer, m, p[0], p[1], p[2], ClientEvents.mix(0, color, Math.min(1, shadow)), 1, tu, tv);
+                    Tex.vertex(buffer, m, p[0], p[1], p[2], ClientEvents.mix(0, color, glow ? 1 : Math.min(1, shadow)), alpha, tu, tv);
                 }
             }
         }
     }
 
-    private static void demonBone(int side, double flap, double root, double k, double[] from, double[] to, double r1, double r2) {
+    private static void demonBone(int side, double flap, double root, double k, double[] from, double[] to, double r1, double r2,
+                                  int c1, int c2) {
         double[][] path = new double[11][];
         double[] radius = new double[11];
         for (int i = 0; i <= 10; i++) {
@@ -340,7 +367,7 @@ public class Cosmetics {
             path[i] = wp(side, flap, u * k, root + h * k, billow(2, u, h, k) + 0.012);
             radius[i] = (r1 + (r2 - r1) * t) * k * (i == 0 || i == 10 ? 1.15 : 1);
         }
-        tube(path, radius, 0x3A0A10, 0x8A2430, 8);
+        tube(path, radius, c1, c2, 8);
     }
 
     // круглая трубка вдоль пути: кости, рога, нимб
@@ -438,57 +465,6 @@ public class Cosmetics {
             default -> c = Mth.hsvToRgb((t + x * 0.3f + time * 0.01f) % 1f, 0.75f, 1f);
         }
         return ClientEvents.mix(c, 0, shade);
-    }
-
-    private static Vec3 vec(double x, double y, double z) {
-        return new Vec3(x, y, z);
-    }
-
-    private static void aura(float time) {
-        int c = tint();
-        boolean circle = AURA.v == 4;
-        RenderSystem.setShader(GameRenderer::getPositionColorTexShader);
-        RenderSystem.setShaderTexture(0, AURA.v == 1 ? Tex.RING : circle ? Tex.CIRCLE : Tex.GLOW);
-        RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
-        RenderSystem.depthMask(false);
-        Tesselator tess = Tesselator.getInstance();
-        BufferBuilder buffer = tess.getBuilder();
-        buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR_TEX);
-        if (AURA.v == 1) {
-            for (int i = 0; i < 4; i++) {
-                double phase = (time * 0.015 + i / 4.0) % 1;
-                float alpha = (float) Math.sin(phase * Math.PI);
-                Tex.quad(buffer, m, vec(0, phase * 2, 0), vec(0.95, 0, 0), vec(0, 0, 0.95), c, alpha);
-            }
-        } else if (circle) {
-            double a = time * 0.025;
-            Tex.quad(buffer, m, vec(0, 0.03, 0), vec(Math.cos(a) * 1.25, 0, Math.sin(a) * 1.25),
-                    vec(-Math.sin(a) * 1.25, 0, Math.cos(a) * 1.25), c, 1);
-            Tex.quad(buffer, m, vec(0, 0.05, 0), vec(Math.cos(-a * 2) * 0.7, 0, Math.sin(-a * 2) * 0.7),
-                    vec(-Math.sin(-a * 2) * 0.7, 0, Math.cos(-a * 2) * 0.7), ClientEvents.mix(c, 0xFFFFFF, 0.5f), 0.8f);
-        } else {
-            int count = AURA.v == 2 ? 6 : 90;
-            for (int i = 0; i < count; i++) {
-                boolean orbs = AURA.v == 2;
-                // у орбов есть хвосты из затухающих копий
-                for (int tail = 0; tail < (orbs ? 10 : 1); tail++) {
-                    double a = orbs ? (time - tail * 1.2) * 0.08 + i * Math.PI / 3 : i * 0.25 + time * 0.12;
-                    double radius = orbs ? 0.85 : 0.65;
-                    double y = orbs ? 1 + Math.sin(a * 2 + i) * 0.45 : i / 45.0;
-                    double size = orbs ? 0.2 * (1 - tail / 11.0) : 0.09;
-                    Vec3 at = vec(Math.cos(a) * radius, y, Math.sin(a) * radius);
-                    float alpha = orbs ? 1 - tail / 10f : 0.9f;
-                    int color = ClientEvents.mix(c, 0xFFFFFF, orbs && tail == 0 ? 0.6f : 0);
-                    Tex.quad(buffer, m, at, vec(size, 0, 0), vec(0, size, 0), color, alpha);
-                    Tex.quad(buffer, m, at, vec(0, 0, size), vec(0, size, 0), color, alpha);
-                    Tex.quad(buffer, m, at, vec(size, 0, 0), vec(0, 0, size), color, alpha);
-                }
-            }
-        }
-        tess.end();
-        RenderSystem.depthMask(true);
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.setShader(GameRenderer::getPositionColorShader);
     }
 
     private static void hat(float time) {

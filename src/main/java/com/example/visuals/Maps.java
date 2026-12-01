@@ -50,6 +50,8 @@ public class Maps {
 
     static final Extra.Opt RES = new Extra.Opt("mapRes", "Чёткость карты", 1, "Обычная", "Высокая", "Ультра");
 
+    static final Extra.Opt STYLE = new Extra.Opt("mapStyle", "Стиль карты", 0, "Реалистичный", "Атлас", "Неон");
+
     static final KeyMapping OPEN = new KeyMapping("CrazyVisuals map",
             InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_M, "CrazyVisuals");
 
@@ -67,6 +69,9 @@ public class Maps {
     private static final Map<BlockState, Integer> COLORS = new HashMap<>();
     private static final Map<Long, BlockState[]> STATES = new HashMap<>();
     private static final Map<BlockState, float[]> DETAIL = new HashMap<>();
+    private static final Map<Long, int[]> WATER = new HashMap<>();
+    private static final ResourceLocation COMPASS = Tex.of("gui/compass"), VIGNETTE = Tex.of("gui/vignette");
+    private static int paintedStyle;
     private static Level world;
     private static final ResourceLocation FRAME_ROUND = Tex.of("gui/frame_round");
     private static final ResourceLocation FRAME_SQUARE = Tex.of("gui/frame_square");
@@ -146,44 +151,21 @@ public class Maps {
             NativeImage img = texture.getPixels();
             if (img == null) return;
             cachedHeights = null;
+            waterCache = null;
+            paintedStyle = STYLE.v;
             double half = size / 2.0;
-            long last = Long.MIN_VALUE;
-            int[] data = null;
-            BlockState[] states = null;
-            BlockState lastState = null;
-            float[] detail = null;
+            int accent = ClientEvents.accent() & 0xFFFFFF;
+            Cell cell = new Cell();
             for (int px = 0; px < size; px++) {
                 double wx = centerX + (px - half) * blocksPerPixel;
                 int x = (int) Math.floor(wx);
+                float fx = (float) (wx - x);
                 for (int pz = 0; pz < size; pz++) {
                     double wz = centerZ + (pz - half) * blocksPerPixel;
                     int z = (int) Math.floor(wz);
-                    long k = key(x >> 4, z >> 4);
-                    if (k != last) {
-                        last = k;
-                        data = CHUNKS.get(k);
-                        states = STATES.get(k);
-                    }
-                    int rgb;
-                    if (data == null) {
-                        // неизведанное: тёмная клетка
-                        rgb = ((x >> 4) + (z >> 4) & 1) == 0 ? 0x12141C : 0x161822;
-                    } else {
-                        int index = (z & 15) * 16 + (x & 15);
-                        rgb = data[index];
-                        // вблизи видны пиксели настоящих текстур блоков
-                        if (blocksPerPixel < 0.6 && states != null) {
-                            if (states[index] != lastState) {
-                                lastState = states[index];
-                                detail = DETAIL.get(lastState);
-                            }
-                            if (detail != null) {
-                                float f = detail[(int) ((wz - z) * 16) * 16 + (int) ((wx - x) * 16)];
-                                rgb = scale(rgb, 1 + (f - 1) * 0.85f);
-                            }
-                        }
-                        rgb = relief(rgb, x, z);
-                    }
+                    if (x != cell.x || z != cell.z) cell.load(x, z);
+                    int rgb = cell.known ? cell.shade(fx, (float) (wz - z), blocksPerPixel, accent)
+                            : unknown(wx, wz);
                     // NativeImage хранит цвет как ABGR
                     img.setPixelRGBA(px, pz, 0xFF000000 | (rgb & 255) << 16 | (rgb & 0xFF00) | (rgb >> 16 & 255));
                 }
@@ -192,22 +174,126 @@ public class Maps {
         }
     }
 
+    private static int unknown(double x, double z) {
+        double line = Math.min(Math.abs(Math.IEEEremainder(x + z, 24)), Math.abs(Math.IEEEremainder(x - z, 24)));
+        int base = STYLE.v == 1 ? 0x6A5838 : 0x11131C;
+        return line < 0.8 ? ClientEvents.mix(base, 0xFFFFFF, 0.07f) : base;
+    }
+
+    // всё, что нужно знать об одном блоке карты; считается один раз на блок
+    private static class Cell {
+        int x = Integer.MIN_VALUE, z = Integer.MIN_VALUE;
+        boolean known;
+        int color, h, hw, he, hn, hs, depth;
+        boolean landW, landE, landN, landS;
+        float shadow;
+        float[] detail;
+
+        void load(int bx, int bz) {
+            x = bx;
+            z = bz;
+            long k = key(bx >> 4, bz >> 4);
+            int[] data = CHUNKS.get(k);
+            known = data != null;
+            if (!known) return;
+            int index = (bz & 15) * 16 + (bx & 15);
+            color = data[index];
+            BlockState[] states = STATES.get(k);
+            detail = states == null ? null : DETAIL.get(states[index]);
+            h = height(bx, bz, 0);
+            hw = height(bx - 1, bz, h);
+            he = height(bx + 1, bz, h);
+            hn = height(bx, bz - 1, h);
+            hs = height(bx, bz + 1, h);
+            int high = Math.max(height(bx - 2, bz - 2, h) - 1, height(bx - 4, bz - 4, h) - 3);
+            shadow = Mth.clamp((high - h) * 0.045f, 0, 0.3f);
+            depth = depth(bx, bz, 0);
+            if (depth > 0) {
+                landW = depth(bx - 1, bz, 1) == 0;
+                landE = depth(bx + 1, bz, 1) == 0;
+                landN = depth(bx, bz - 1, 1) == 0;
+                landS = depth(bx, bz + 1, 1) == 0;
+            }
+        }
+
+        int shade(float fx, float fz, double per, int accent) {
+            int rgb = color;
+            if (depth > 0) return water(rgb, fx, fz, accent);
+            if (STYLE.v == 0 && detail != null && per < 0.6) {
+                rgb = scale(rgb, 1 + (detail[(int) (fz * 16) * 16 + (int) (fx * 16)] - 1) * 0.8f);
+            }
+            // свет плавно переходит от блока к блоку
+            float gx = Mth.lerp(fx, h - hw, he - h), gz = Mth.lerp(fz, h - hn, hs - h);
+            float light = 1 + Mth.clamp((gx + gz) * 0.13f, -0.38f, 0.34f);
+            // тёмная кромка у подножия и светлая на краю уступа
+            if (hw > h && fx < 0.4f) light *= 1 - (0.4f - fx) * 0.75f;
+            if (hn > h && fz < 0.4f) light *= 1 - (0.4f - fz) * 0.75f;
+            if (he > h && fx > 0.7f) light *= 1 - (fx - 0.7f) * 0.55f;
+            if (hs > h && fz > 0.7f) light *= 1 - (fz - 0.7f) * 0.55f;
+            if (hw < h && fx < 0.14f || hn < h && fz < 0.14f) light *= 1.16f;
+            light *= (1 - shadow) * (1 + Mth.clamp((h - 70) * 0.0025f, -0.15f, 0.2f));
+
+            boolean step = hw / 5 != h / 5 && fx < 0.22f || hn / 5 != h / 5 && fz < 0.22f;
+            if (STYLE.v == 1) { // старинный атлас: сепия и линии высот
+                float grey = ((rgb >> 16 & 255) * 0.3f + (rgb >> 8 & 255) * 0.59f + (rgb & 255) * 0.11f) / 255f;
+                int paper = ClientEvents.mix(0x6E4E26, 0xF4E4B4, Mth.clamp(grey * 1.5f, 0, 1));
+                rgb = scale(ClientEvents.mix(rgb, paper, 0.7f), 0.35f + light * 0.68f);
+                return step ? ClientEvents.mix(rgb, 0x4A2C10, 0.55f) : rgb;
+            }
+            if (STYLE.v == 2) { // неон: тёмная земля и светящиеся уступы
+                rgb = scale(rgb, 0.3f * light);
+                boolean edge = hw != h && fx < 0.12f || hn != h && fz < 0.12f;
+                return edge ? ClientEvents.mix(rgb, accent, step ? 0.95f : 0.45f) : rgb;
+            }
+            // тёплый свет и холодные тени
+            rgb = scale(rgb, light);
+            return light > 1 ? ClientEvents.mix(rgb, 0xFFE8B0, Math.min(0.16f, (light - 1) * 0.4f))
+                    : ClientEvents.mix(rgb, 0x101840, Math.min(0.22f, (1 - light) * 0.35f));
+        }
+
+        private int water(int rgb, float fx, float fz, int accent) {
+            float shore = 0;
+            if (landW) shore = Math.max(shore, 1 - fx);
+            if (landE) shore = Math.max(shore, fx);
+            if (landN) shore = Math.max(shore, 1 - fz);
+            if (landS) shore = Math.max(shore, fz);
+            float wave = Mth.sin((x + fx) * 0.9f + Mth.sin((z + fz) * 0.55f) * 2) * Mth.sin((z + fz) * 0.7f + (x + fx) * 0.2f);
+            if (STYLE.v == 1) {
+                rgb = ClientEvents.mix(0x9CBCB0, 0x4A6C7C, Math.min(1, depth / 14f));
+                if (shore > 0.7f) return 0x4A2C10;
+                return wave > 0.82f ? ClientEvents.mix(rgb, 0xFFFFFF, 0.25f) : rgb;
+            }
+            if (STYLE.v == 2) {
+                if (shore > 0.78f) return accent;
+                return wave > 0.8f ? 0x143060 : 0x071028;
+            }
+            // мелководье бирюзовое, глубина тёмно-синяя
+            rgb = ClientEvents.mix(rgb, 0x40D8D0, Math.max(0, 0.45f - depth * 0.09f));
+            rgb = ClientEvents.mix(rgb, 0x041858, Math.min(0.6f, depth * 0.035f));
+            rgb = scale(rgb, 1 + wave * 0.09f);
+            if (wave > 0.86f) rgb = ClientEvents.mix(rgb, 0xFFFFFF, 0.2f);
+            if (shore > 0.55f) rgb = ClientEvents.mix(rgb, 0xE8FFFF, (shore - 0.55f) * 1.7f);
+            return rgb;
+        }
+    }
+
+    private static long waterKey;
+    private static int[] waterCache;
+
+    private static int depth(int x, int z, int fallback) {
+        long k = key(x >> 4, z >> 4);
+        if (k != waterKey || waterCache == null) {
+            waterKey = k;
+            waterCache = WATER.get(k);
+        }
+        return waterCache == null ? fallback : waterCache[(z & 15) * 16 + (x & 15)];
+    }
+
     private static int scale(int rgb, float f) {
         int r = Mth.clamp((int) ((rgb >> 16 & 255) * f), 0, 255);
         int g = Mth.clamp((int) ((rgb >> 8 & 255) * f), 0, 255);
         int b = Mth.clamp((int) ((rgb & 255) * f), 0, 255);
         return r << 16 | g << 8 | b;
-    }
-
-    // объём: свет с северо-запада, длинные тени от гор и высота над морем
-    private static int relief(int rgb, int x, int z) {
-        int h = height(x, z, 0);
-        int slope = (h - height(x - 1, z, h)) + (h - height(x, z - 1, h));
-        float light = 1 + Mth.clamp(slope * 0.085f, -0.34f, 0.28f);
-        int shadow = height(x - 3, z - 3, h) - h;
-        if (shadow > 3) light *= 1 - Math.min(0.22f, shadow * 0.018f);
-        light *= 1 + Mth.clamp((h - 70) * 0.0022f, -0.14f, 0.18f);
-        return scale(rgb, light);
     }
 
     // сочнее цвета: чуть больше насыщенности и контраста
@@ -276,6 +362,7 @@ public class Maps {
         int[] data = new int[256];
         int[] heights = new int[256];
         BlockState[] states = new BlockState[256];
+        int[] water2 = new int[256];
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         boolean roof = level.dimensionType().hasCeiling();
         for (int x = 0; x < 16; x++) {
@@ -296,6 +383,7 @@ public class Maps {
                         pos.move(0, -1, 0);
                         depth++;
                     }
+                    water2[z * 16 + x] = depth;
                     int floor = textureColor(chunk.getBlockState(pos));
                     rgb = ClientEvents.mix(floor, ClientEvents.mix(water, 0x000830, depth / 40f),
                             Math.min(0.9f, 0.55f + depth * 0.05f));
@@ -311,6 +399,7 @@ public class Maps {
         }
         HEIGHTS.put(key(cx, cz), heights);
         STATES.put(key(cx, cz), states);
+        WATER.put(key(cx, cz), water2);
         CHUNKS.put(key(cx, cz), data);
     }
 
@@ -324,11 +413,15 @@ public class Maps {
             HEIGHTS.clear();
             STATES.clear();
             DETAIL.clear();
+            WATER.clear();
             COLORS.clear();
         }
         if (mc.player == null || mc.level == null) return;
         while (OPEN.consumeClick()) {
-            if (mc.screen == null) mc.setScreen(new WorldMap());
+            if (mc.screen == null) {
+                if (Lock.unlocked) mc.setScreen(new WorldMap());
+                else Lock.ask();
+            }
         }
         // понемногу за тик, чтобы не было лагов
         int radius = 8, side = radius * 2 + 1;
@@ -353,7 +446,7 @@ public class Maps {
                 mini = null;
             }
             // перерисовываем, когда ушли далеко от центра картинки, или раз в пару секунд
-            boolean moved = mini == null || paintedPer != per
+            boolean moved = mini == null || paintedPer != per || paintedStyle != STYLE.v
                     || Math.max(Math.abs(mc.player.getX() - paintedX), Math.abs(mc.player.getZ() - paintedZ)) > per * miniCanvas() * 0.07;
             if (++ticks % Tools.pick(40, 30, 20) == 0 || moved) {
                 if (mini == null) mini = new Canvas("crazyvisuals_mini", miniCanvas());
@@ -425,7 +518,28 @@ public class Maps {
         }
         arrow(g, x + size / 2, y + size / 2, mc.player.getYRot());
         g.drawCenteredString(mc.font, "N", x + size / 2, y + 2, accent);
-        g.drawCenteredString(mc.font, mc.player.blockPosition().toShortString(), x + size / 2, y + size + 5, 0xFFFFFFFF);
+        long day = mc.level.getDayTime();
+        int hour = (int) ((day / 1000 + 6) % 24), minute = (int) (day % 1000 * 60 / 1000);
+        String[] info = {
+                "X " + mc.player.getBlockX() + "  Y " + mc.player.getBlockY() + "  Z " + mc.player.getBlockZ(),
+                biome(mc, mc.player.blockPosition()),
+                String.format("%02d:%02d", hour, minute)
+        };
+        int wide = size;
+        for (String line : info) wide = Math.max(wide, mc.font.width(line) + 12);
+        int left = Math.min(x + size / 2 - wide / 2, g.guiWidth() - wide - 3), top = y + size + off + 3;
+        g.fill(left, top, left + wide, top + 34, 0xC00C0E18);
+        g.fill(left, top, left + wide, top + 1, 0xFFC8A858);
+        g.fill(left, top + 33, left + wide, top + 34, 0xFFC8A858);
+        g.drawCenteredString(mc.font, info[0], left + wide / 2, top + 3, 0xFFFFFFFF);
+        g.drawCenteredString(mc.font, info[1], left + wide / 2, top + 13, accent);
+        g.drawCenteredString(mc.font, info[2], left + wide / 2, top + 23, 0xFFB8BCD0);
+    }
+
+    private static String biome(Minecraft mc, BlockPos pos) {
+        return mc.level.getBiome(pos).unwrapKey()
+                .map(k -> Component.translatable("biome." + k.location().getNamespace() + "." + k.location().getPath()).getString())
+                .orElse("");
     }
 
     // ---------- большая карта ----------
@@ -446,6 +560,7 @@ public class Maps {
         @Override
         public void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
             int wanted = new int[]{512, 768, 1024}[RES.v];
+            if (paintedStyle != STYLE.v) dirty = true;
             if (canvas == null || canvas.size != wanted) {
                 if (canvas != null) Minecraft.getInstance().getTextureManager().release(canvas.id);
                 canvas = new Canvas("crazyvisuals_world", wanted);
@@ -473,6 +588,21 @@ public class Maps {
                     (height - size) / 2.0 + (paintedZ - centerZ) * zoom, 0);
             g.blit(canvas.id, 0, 0, size, size, 0, 0, canvas.size, canvas.size, canvas.size, canvas.size);
             g.pose().popPose();
+            // сетка чанков при приближении и мягкое затемнение краёв
+            if (zoom >= 3) {
+                double step = 16 * zoom;
+                for (double gx = width / 2.0 - ((centerX % 16 + 16) % 16) * zoom - Math.ceil(width / step) * step; gx < width; gx += step) {
+                    if (gx >= 0) g.fill((int) gx, 0, (int) gx + 1, height, 0x20FFFFFF);
+                }
+                for (double gz = height / 2.0 - ((centerZ % 16 + 16) % 16) * zoom - Math.ceil(height / step) * step; gz < height; gz += step) {
+                    if (gz >= 0) g.fill(0, (int) gz, width, (int) gz + 1, 0x20FFFFFF);
+                }
+            }
+            g.flush();
+            RenderSystem.enableBlend();
+            RenderSystem.setShaderColor(0, 0, 0, 0.65f);
+            g.blit(VIGNETTE, 0, 0, width, height, 0, 0, 256, 256, 256, 256);
+            RenderSystem.setShaderColor(1, 1, 1, 1);
             Minecraft mc = Minecraft.getInstance();
             if (MOBS.v == 1) {
                 for (Entity en : mc.level.entitiesForRendering()) {
@@ -504,12 +634,18 @@ public class Maps {
             g.fill(12, height - 14, 13, height - 9, 0xFFFFFFFF);
             g.fill(11 + bar, height - 14, 12 + bar, height - 9, 0xFFFFFFFF);
             g.drawString(font, blocks + " блоков", 12, height - 22, 0xFFFFFFFF);
-            // компас
-            g.fill(width - 40, 32, width - 8, 64, 0xC00C0E18);
-            g.drawCenteredString(font, "С", width - 24, 35, 0xFFFF5555);
-            g.drawCenteredString(font, "Ю", width - 24, 54, 0xFFFFFFFF);
-            g.drawCenteredString(font, "З", width - 34, 45, 0xFFFFFFFF);
-            g.drawCenteredString(font, "В", width - 14, 45, 0xFFFFFFFF);
+            // роза ветров
+            RenderSystem.enableBlend();
+            g.blit(COMPASS, width - 70, 36, 60, 60, 0, 0, 256, 256, 256, 256);
+            g.drawCenteredString(font, "С", width - 40, 98, 0xFFFF6666);
+            // биом под курсором
+            BlockPos under = new BlockPos(mx, mc.player.getBlockY(), mz);
+            if (mc.level.hasChunkAt(under)) {
+                String name = biome(mc, under);
+                int w = font.width(name) + 12;
+                g.fill(width - w - 8, height - 24, width - 8, height - 6, 0xD00C0E18);
+                g.drawString(font, name, width - w - 2, height - 19, accent);
+            }
         }
 
         @Override

@@ -41,6 +41,29 @@ public class Tools {
         return QUALITY.v == 0 ? fast : QUALITY.v == 1 ? medium : pretty;
     }
 
+    static final Extra.Opt LOW_HP = new Extra.Opt("lowHp", "Красный экран при HP < 30%", 1, "Выкл", "Вкл", "Сильный");
+    private static final net.minecraft.resources.ResourceLocation VIGNETTE = Tex.of("gui/vignette");
+
+    @SubscribeEvent
+    public static void lowHealth(RenderGuiEvent.Post e) {
+        Minecraft mc = Minecraft.getInstance();
+        if (!ClientEvents.enabled || LOW_HP.v == 0 || mc.player == null || mc.options.hideGui || !mc.player.isAlive()) return;
+        float part = mc.player.getHealth() / mc.player.getMaxHealth();
+        if (part >= 0.3f) return;
+        // чем меньше здоровья, тем краснее и быстрее пульс
+        float danger = 1 - part / 0.3f;
+        float beat = (float) Math.abs(Math.sin(System.currentTimeMillis() % 100000L / (280.0 - danger * 140)));
+        float alpha = Math.min(1, (0.45f + 0.35f * danger + 0.2f * beat) * (LOW_HP.v == 2 ? 1.25f : 0.8f));
+        GuiGraphics g = e.getGuiGraphics();
+        g.flush();
+        com.mojang.blaze3d.systems.RenderSystem.enableBlend();
+        com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
+        com.mojang.blaze3d.systems.RenderSystem.setShaderColor(0.85f, 0, 0.02f, alpha);
+        g.blit(VIGNETTE, 0, 0, g.guiWidth(), g.guiHeight(), 0, 0, 256, 256, 256, 256);
+        if (LOW_HP.v == 2) g.blit(VIGNETTE, 0, 0, g.guiWidth(), g.guiHeight(), 0, 0, 256, 256, 256, 256);
+        com.mojang.blaze3d.systems.RenderSystem.setShaderColor(1, 1, 1, 1);
+    }
+
     static final Extra.Opt SPRINT = new Extra.Opt("toggleSprint", "Toggle Sprint", 0, "Выкл", "Вкл");
     static final Extra.Opt CPS = new Extra.Opt("cps", "Счётчик CPS", 1, "Выкл", "Вкл");
     static final Extra.Opt ZOOM = new Extra.Opt("zoom", "Зум (держи C)", 1, "Выкл", "Вкл");
@@ -179,7 +202,10 @@ public class Tools {
         if (e.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getInstance();
         while (MENU2.consumeClick()) {
-            if (mc.screen == null) mc.setScreen(new SecondMenu());
+            if (mc.screen == null) {
+                if (Lock.unlocked) mc.setScreen(new SecondMenu());
+                else Lock.ask();
+            }
         }
         // если в игре уже включён свой режим «переключение бега», не мешаем ему
         boolean run = ClientEvents.enabled && SPRINT.v == 1 && mc.player != null && mc.screen == null
@@ -199,7 +225,7 @@ public class Tools {
 
     @SubscribeEvent
     public static void fov(ViewportEvent.ComputeFov e) {
-        boolean active = ZOOM.v == 1 && ZOOM_KEY.isDown() && Minecraft.getInstance().screen == null;
+        boolean active = ClientEvents.enabled && ZOOM.v == 1 && ZOOM_KEY.isDown() && Minecraft.getInstance().screen == null;
         double goal = active ? 1.0 / new int[]{2, 4, 6, 10}[ZOOM_POWER.v] : 1;
         long now = System.currentTimeMillis();
         double step = Math.min(1, (now - lastFrame) / 70.0);
@@ -251,13 +277,14 @@ public class Tools {
             button(() -> "FPS-буст: " + (boosted() ? "Вкл" : "Выкл"), Tools::toggleBoost);
             option(QUALITY);
             option(SPRINT);
+            option(LOW_HP);
             option(CPS);
             option(ZOOM);
             option(ZOOM_POWER);
             option(ZOOM_SMOOTH);
             for (int i = 1; i <= 3; i++) {
                 final int n = i;
-                int y = height / 2 - 82 + row++ * 22;
+                int y = height / 2 - 82 + row++ * 20;
                 addRenderableWidget(new ClientEvents.FancyButton(width / 2 - 108, y, 105, () -> "Сохранить " + n, () -> saveProfile(n)));
                 addRenderableWidget(new ClientEvents.FancyButton(width / 2 + 3, y, 105, () -> "Загрузить " + n, () -> loadProfile(n)));
             }
@@ -265,7 +292,7 @@ public class Tools {
         }
 
         private void button(Supplier<String> label, Runnable action) {
-            addRenderableWidget(new ClientEvents.FancyButton(width / 2 - 108, height / 2 - 82 + row++ * 22, 216, label, action));
+            addRenderableWidget(new ClientEvents.FancyButton(width / 2 - 108, height / 2 - 82 + row++ * 20, 216, label, action));
         }
 
         private void option(Extra.Opt o) {
